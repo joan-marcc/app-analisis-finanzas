@@ -1,0 +1,14 @@
+# Tus datos financieros NUNCA se suben a GitHub
+datos/
+*.csv
+*.xlsx
+*.db
+*.sqlite*
+yosa-copia-*.json
+configuracion-inicial.json
+
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+Thumbs.db

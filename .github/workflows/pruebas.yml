@@ -1,0 +1,32 @@
+name: Pruebas
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  pruebas:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, python: "3.10" }
+          - { os: windows-latest, python: "3.13" }
+          - { os: ubuntu-latest, python: "3.13" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest -v
+      - name: El doble clic arranca la aplicación
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process cmd -ArgumentList '/c "Abrir Yo SA.bat" --sin-navegador' -PassThru
+          foreach ($i in 1..20) {
+            Start-Sleep 1
+            try { $r = Invoke-RestMethod http://127.0.0.1:8420/api/estado; break } catch {}
+          }
+          if (-not $r.version) { throw "La aplicación no ha arrancado" }
+          "Arrancada, versión $($r.version)"
+          taskkill /T /F /PID $p.Id
