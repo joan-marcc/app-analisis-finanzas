@@ -76,13 +76,14 @@ export async function abrirFicha(E, id, recargar) {
     const v = Math.abs(m.importe), ing = d.ingreso_mensual;
     const devuelto = d.reembolsos.reduce((t, r) => t + r.importe, 0);
     return [
-      h('div', {}, h('p.grande', { estilo: { fontSize: '40px' } }, apunte(m.importe)), h('p.suave', {}, `${fecha(m.fecha)}. En el extracto: «${m.detalle || m.descripcion}»`)),
+      h('div', {}, h('p.grande', { estilo: { fontSize: '40px' } }, apunte(m.importe)), h('p.suave', {}, `${fecha(m.fecha)}. En el extracto: «${m.original || m.detalle || m.descripcion}»`)),
       m.importe < 0 && ing > 0 && v >= 1000 && !['tsp', 'inv'].includes(m.cat.split('.')[0]) && h('div.nota-c', {},
         m.meses ? [`Repartido son `, h('strong', {}, `${eur(v / m.meses)} al mes`), `, el ${pct(v / m.meses / ing, 1)} de tu sueldo. Pagado de golpe es el ${pct(v / ing)} de un mes.`]
           : [`Es el `, h('strong', {}, `${pct(v / ing, 1)} de un sueldo mensual`), '. ', h('button.enlace', { type: 'button', onclick: () => { cerrar(); editarPago(E, { nombre: m.nombre, importe: v, meses: 12, cat: pendiente(m.cat) ? 'otr.varios' : m.cat, clave: d.generica ? null : m.clave }, recargar); } }, 'Se repite cada año')]),
       m.comision > 0 && h('p.suave.peq', {}, `Incluye ${eur(m.comision)} de comisión, que se cuenta aparte.`),
       devuelto > 0 && h('div.nota-c', {}, `Te han devuelto ${eur(devuelto)}. Tu gasto real es ${eur(Math.max(0, v - devuelto))}.`),
       d.origen_reembolso && h('div.nota-c', {}, `Se resta de «${d.origen_reembolso.nombre}» (${eur(d.origen_reembolso.importe)}, ${fecha(d.origen_reembolso.fecha)}).`),
+      d.pareja && h('div.nota-c', {}, `Es un traspaso entre tus cuentas: ${m.importe < 0 ? 'llegó a' : 'salió de'} ${d.pareja.banco} el ${fecha(d.pareja.fecha)}. No cuenta como ingreso ni como gasto.`),
       zona,
       !partes && h('button.enlace', { type: 'button', onclick: (e) => { const x = Math.trunc(m.importe / 2); partes = [{ cat: pendiente(m.cat) ? '' : m.cat, importe: m.importe - x }, { cat: '', importe: x }]; e.target.remove(); pintar(); } }, 'Dividir en varias categorías'),
       campo('Etiqueta', h('div', {}, etiqueta, lista), 'Para sumar todo lo de un viaje o proyecto.'),

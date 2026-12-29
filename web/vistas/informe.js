@@ -8,20 +8,24 @@ import { cuerpo as inversiones } from './inversiones.js';
 import { confirmados } from './viajes.js';
 import { cuerpo as cierre } from './cierre.js';
 import { conclusiones, graficas } from './prevision.js';
+import { cuerpo as renta } from './renta.js';
+import { grafica as llenado, tablaObjetivos } from './objetivos.js';
 
 const finMes = (m) => `${m}-${String(new Date(+m.slice(0, 4), +m.slice(5), 0).getDate()).padStart(2, '0')}`;
 export const nombrePeriodo = (p) => (p.length === 7 ? mayus(mesLargo(p)) : `Año ${p}`);
 
 async function componer(E, p) {
   const mensual = p.length === 7;
-  const periodo = mensual ? { desde: `${p}-01`, hasta: finMes(p) } : { desde: `${p}-01-01`, hasta: `${p}-12-31` };
-  const [r, e, g, i, v, c, prev] = await Promise.all([pedir('resumen', periodo), pedir('estados', { ...periodo, vista: 'caja' }), pedir('gastos', { ...periodo, vista: 'caja' }), pedir('inversiones', periodo), pedir('viajes', periodo),
-    mensual ? pedir('cierre', { mes: p }) : null, pedir('prevision')]);
+  const periodo = mensual ? { desde: `${p}-01`, hasta: finMes(p) } : { desde: `${p}-01-01`, hasta: `${p}-12-31`, anual: 1 };
+  const [r, e, g, i, v, c, prev, fiscal, metas] = await Promise.all([pedir('resumen', periodo), pedir('estados', { ...periodo, vista: 'caja' }), pedir('gastos', { ...periodo, vista: 'caja' }), pedir('inversiones', periodo), pedir('viajes', periodo),
+    mensual ? pedir('cierre', { mes: p }) : null, pedir('prevision'), mensual ? null : pedir('renta', { anio: p }), pedir('objetivos')]);
   const grupos = porGrupo(r.balance), parte = (t, ...x) => h('section.parte', {}, h('h2', {}, t), ...x);
+  const faltan = E.huecos.filter(([a, b]) => a <= e.hasta && b >= e.desde);
   const alDia = e.hasta >= E.fin;     // la previsión y los avisos solo tienen sentido si el periodo es el último
   return h('article.informe', {},
     h('header.portada', {}, h('p.suave', {}, E.ajustes.nombre), h('h1', {}, mensual ? `Cierre de ${mesLargo(p)}` : `Cuentas anuales ${p}`),
       h('p.suave', {}, `Del ${fecha(e.desde)} al ${fecha(e.hasta)}. Guardado el ${fecha(E.hoy)}.`),
+      faltan.length > 0 && h('p.nota-c', { estilo: { marginTop: '14px' } }, `Sin datos ${faltan.map(([a, b]) => `del ${fecha(a)} al ${fecha(b)}`).join(', ')}: ningún extracto cubría esos días.`),
       r.entradas_pendientes.n > 0 && h('p.nota-c', { estilo: { marginTop: '14px' } }, `Cifras provisionales: quedaban ${plural(r.entradas_pendientes.n, 'entrada', 'entradas')} por aclarar, de ${eur(r.entradas_pendientes.importe)}.`)),
     c ? parte('El mes en una página', cierre(E, c)) : parte('El año en una página', h('div.pila', {},
       cifras(['Ingresos', eur0(r.ingresos)], ['Gastos', eur0(r.gastos), `${eur0(r.gastos / r.meses.length)} al mes`], ['Ahorro', dinero(r.ahorro, eur0), r.ahorro < 0 ? 'has gastado más de lo ingresado' : r.ingresos > 0 ? `el ${pct(r.ahorro / r.ingresos)} de lo ingresado` : null], ['Patrimonio', eur0(r.balance.patrimonio), `${signo(r.balance.patrimonio - r.inicial, eur0)} en el periodo`]),
@@ -30,7 +34,9 @@ async function componer(E, p) {
     parte('Estado financiero', h('div.pila', {}, resultados(e), balance(e), caja(e))),
     g.categorias.length > 0 && parte('Gastos', gastosFijo(E, g, periodo)),
     v.etiquetados.length > 0 && parte('Viajes y proyectos', confirmados(v, periodo)),
-    (i.destinos.length > 0 || i.valor.some((x) => x.valor)) && parte('Inversiones', inversiones(i)),
+    (i.destinos.length > 0 || i.valor.some((x) => x.valor)) && parte('Inversiones', inversiones(i, E)),
+    fiscal && (fiscal.ventas.length > 0 || fiscal.cobros.length > 0) && parte('Datos para la renta', renta(fiscal)),
+    alDia && metas.objetivos.length > 0 && parte('Objetivos de ahorro', h('div.pila', {}, tablaObjetivos(metas.objetivos), llenado(metas.objetivos, metas.puntos))),
     alDia && prev && prev.supuestos.sueldo > 0 && parte('Previsión a 12 meses', h('div.pila', {}, conclusiones(prev), graficas(prev, { fijo: true }))));
 }
 

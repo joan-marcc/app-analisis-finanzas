@@ -72,8 +72,9 @@ export const pedir = (ruta, q = {}) => {
 };
 export const enviar = (ruta, datos = {}) =>
   fetch(`/api/${ruta}`, { method: 'POST', headers: { 'X-Yosa': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(datos) }).catch(sinConexion).then(leer);
-export const subir = (archivo) =>
-  fetch('/api/importar', { method: 'POST', headers: { 'X-Yosa': '1', 'X-Archivo': encodeURIComponent(archivo.name) }, body: archivo }).catch(sinConexion).then(leer);
+const diaLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+export const subir = (archivo, extra = {}) =>       // la fecha del archivo dice de cuándo es el valor de un fondo
+  fetch('/api/importar', { method: 'POST', headers: { 'X-Yosa': '1', 'X-Archivo': encodeURIComponent(archivo.name), 'X-Fecha': diaLocal(new Date(archivo.lastModified || Date.now())), ...extra }, body: archivo }).catch(sinConexion).then(leer);
 
 // ---------------------------------------------------------------- piezas
 export function avisar(texto, { mal = false, accion, alPulsar } = {}) {

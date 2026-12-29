@@ -51,7 +51,7 @@ def lista(L):
         ahora = cifras(L, p)
         final = fin_mes(p) if len(p) == 7 else dt.date(int(p), 12, 31)
         out.append({
-            "periodo": p, "completo": L.fin >= final, "hasta": b.isoformat(), "cifras": ahora,
+            "periodo": p, "completo": L.fin >= final, "huecos": [[x.isoformat(), y.isoformat()] for x, y in L.huecos_en(a, b)], "hasta": b.isoformat(), "cifras": ahora,
             "pendientes": sum(1 for m in L.movs if m["revisar"] and a <= m["dia"] <= b),
             "guardado": g["guardado"] if g else None,
             "archivo": g["archivo"] if g and (carpeta() / g["archivo"]).is_file() else None,

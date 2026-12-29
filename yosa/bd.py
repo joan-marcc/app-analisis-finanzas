@@ -49,13 +49,30 @@ CREATE TABLE IF NOT EXISTS opiniones (
 CREATE TABLE IF NOT EXISTS informes (
   periodo TEXT PRIMARY KEY, titulo TEXT, archivo TEXT, hasta TEXT, cifras TEXT,
   guardado TEXT DEFAULT (datetime('now','localtime')));
+CREATE TABLE IF NOT EXISTS memoria (
+  id TEXT PRIMARY KEY, cuenta TEXT, fecha TEXT, descripcion TEXT, importe INTEGER, datos TEXT);
+CREATE TABLE IF NOT EXISTS fondos (
+  id TEXT PRIMARY KEY, nombre TEXT, alias TEXT, valorado TEXT, lotes TEXT, baja TEXT);
+CREATE TABLE IF NOT EXISTS ordenes (
+  id TEXT PRIMARY KEY, isin TEXT, nombre TEXT, fecha TEXT, lado TEXT, importe INTEGER, unidades REAL, fuente TEXT);
+CREATE TABLE IF NOT EXISTS fiscal (
+  id INTEGER PRIMARY KEY, fecha TEXT, producto TEXT, clase TEXT, simbolo TEXT, compra_fecha TEXT, unidades REAL,
+  venta INTEGER, compra INTEGER, comision INTEGER, bruto INTEGER, retencion INTEGER);
+CREATE TABLE IF NOT EXISTS objetivos (
+  id INTEGER PRIMARY KEY, nombre TEXT, importe INTEGER, fecha TEXT, partida TEXT, ahorrado INTEGER,
+  gastar INTEGER DEFAULT 1, estado TEXT DEFAULT 'activo', creado TEXT DEFAULT (date('now','localtime')));
 """
 
-# Columnas añadidas después de la versión 1.0: se crean al abrir una base de datos antigua
-COLUMNAS = [("movimientos", "detalle", "TEXT"), ("reglas", "sentido", "INTEGER")]
+# Columnas añadidas en versiones posteriores: se crean al abrir una base de datos antigua
+COLUMNAS = [("movimientos", "detalle", "TEXT"), ("reglas", "sentido", "INTEGER"),
+            ("movimientos", "pareja", "TEXT"), ("movimientos", "original", "TEXT"), ("extractos", "banco", "TEXT"),
+            ("cuentas", "numero", "TEXT"), ("bienes", "sustituida", "INTEGER")]
 
 TABLAS = ("ajustes", "extractos", "cuentas", "saldos", "movimientos", "operaciones", "reglas",
-          "categorias", "compromisos", "bienes", "valoraciones", "presupuestos", "opiniones", "informes")
+          "categorias", "compromisos", "bienes", "valoraciones", "presupuestos", "opiniones", "informes",
+          "memoria", "fondos", "ordenes", "fiscal", "objetivos")
+# Lo que sale de tus extractos: se puede volver a crear subiéndolos otra vez
+DE_EXTRACTOS = ("extractos", "cuentas", "saldos", "movimientos", "operaciones", "ordenes", "fiscal")
 
 AJUSTES = {
     "nombre": "Yo, S.A.",
@@ -71,6 +88,7 @@ AJUSTES = {
     "gemini_modelo": "gemini-flash-lite-latest",
     "previstos": {},               # supuestos que has cambiado en Previsión
     "viajes_ignorados": [],
+    "objetivos_antes": False,      # llenar los objetivos antes que el fondo de emergencia
     "carpeta_copias": "",          # vacío = la carpeta por defecto (copias.py)
     "version": "",                 # última versión que ha abierto estos datos
 }
@@ -95,6 +113,10 @@ def abrir(ruta=None):
                         [(*c, i) for i, c in enumerate(CATEGORIAS)])
     con.commit()
     return con
+
+
+def archivo_seguro(nombre):
+    return "".join(c if c.isalnum() or c in "-_." else "_" for c in Path(nombre).name)[-120:] or "extracto.csv"
 
 
 def ajustes(con):

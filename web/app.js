@@ -1,5 +1,5 @@
 // Arranque, navegación, periodo e importación.
-import { h, pedir, enviar, subir, avisar, intentar, segmentado, mesLargo, plural, MESES } from './util.js';
+import { h, pedir, enviar, subir, avisar, intentar, segmentado, dialogo, eur, fecha, mesLargo, plural, MESES } from './util.js';
 import { ocultarGlobo } from './graficos.js';
 import resumen from './vistas/resumen.js';
 import aclarar from './vistas/aclarar.js';
@@ -25,6 +25,7 @@ const guardado = (k, v) => { try { return v === undefined ? localStorage.getItem
 let E = null;               // estado general que devuelve el servidor
 let per = { tipo: 'anio' }; // periodo elegido
 let turno = 0;
+let olvidado = null;        // copia con decisiones tuyas que aquí no están: se ofrece al terminar de pintar
 
 // ------------------------------------------------------------------ periodo
 const dos = (n) => String(n).padStart(2, '0');
@@ -41,10 +42,10 @@ function periodo() {
   }
   if (per.tipo === '12m') {
     const m = mover(ultimo, -11);
-    return { desde: `${m}-01`, hasta: E.fin, texto: 'Últimos 12 meses' };
+    return { desde: `${m}-01`, hasta: E.fin, texto: 'Últimos 12 meses', anual: 1 };
   }
   const a = per.anio >= +primero.slice(0, 4) && per.anio <= +ultimo.slice(0, 4) ? per.anio : +ultimo.slice(0, 4);
-  return { desde: `${a}-01-01`, hasta: `${a}-12-31`, texto: String(a), previo: a > +primero.slice(0, 4) ? { tipo: 'anio', anio: a - 1 } : null, siguiente: a < +ultimo.slice(0, 4) ? { tipo: 'anio', anio: a + 1 } : null };
+  return { desde: `${a}-01-01`, hasta: `${a}-12-31`, texto: String(a), anual: 1, previo: a > +primero.slice(0, 4) ? { tipo: 'anio', anio: a - 1 } : null, siguiente: a < +ultimo.slice(0, 4) ? { tipo: 'anio', anio: a + 1 } : null };
 }
 function ponerPeriodo(p) {
   per = p;
@@ -94,6 +95,7 @@ async function pintar({ mantener = false } = {}) {
     if (mio !== turno) return;
     principal.replaceChildren(...[contenido].flat().filter(Boolean));
     scrollTo(0, mantener ? y : 0);
+    if (olvidado) { recuperar(olvidado); olvidado = null; }
   } catch (e) {
     if (mio !== turno) return;
     principal.replaceChildren(h('div.vacio', {}, h('h2', {}, 'No se ha podido cargar'), h('p', {}, e.message), h('p', {}, h('button.boton', { onclick: () => pintar() }, 'Reintentar'))));
@@ -109,11 +111,16 @@ function elegir() { entrada.value = ''; entrada.click(); }
 entrada.addEventListener('change', () => importar([...entrada.files]));
 
 async function importar(archivos) {
-  let extracto = null;
-  for (const a of archivos) {
-    if (!/\.(csv|xlsx|json)$/i.test(a.name)) { avisar(`«${a.name}» no es un CSV ni un Excel.`, { mal: true }); continue; }
-    const r = await intentar(() => subir(a));
+  let extracto = null, mi = false;
+  // Revolut primero: MyInvestor necesita sus fechas para emparejar los traspasos
+  const orden = [...archivos].sort((a, b) => /consolidated/i.test(b.name) - /consolidated/i.test(a.name));
+  for (const a of orden) {
+    if (!/\.(csv|xlsx?|json)$/i.test(a.name)) { avisar(`«${a.name}» no es un CSV ni un Excel.`, { mal: true }); continue; }
+    let r = await intentar(() => subir(a));
+    if (r?.clase === 'dudoso') r = (await esDeMyInvestor(a, r)) && await intentar(() => subir(a, { 'X-Banco': 'myinvestor' }));
     if (!r) continue;
+    if (r.olvidado) olvidado = r.olvidado;
+    if (r.clase === 'myinvestor') { deMyInvestor(r); mi = true; continue; }
     if (r.clase === 'config') avisar('Configuración cargada.');
     else if (r.clase === 'copia') avisar('Copia de seguridad restaurada.');
     else if (r.clase === 'detalle') detalle(r);
@@ -130,8 +137,34 @@ async function importar(archivos) {
       n ? { accion: 'Aclarar', alPulsar: () => { location.hash = '#/aclarar'; } } : {});
     if (g?.resueltos) avisar(`Gemini ha clasificado ${plural(g.resueltos, 'comercio', 'comercios')}. Conviene comprobarlo.`, { accion: 'Comprobar', alPulsar: () => { location.hash = '#/aclarar/calidad'; } });
     extracto.avisos.forEach((t) => avisar(t, { mal: true }));
+    if (extracto.huecos.length) avisar(`Faltan movimientos entre extractos: ${extracto.huecos.map(([a, b]) => `del ${fecha(a)} al ${fecha(b)}`).join(', ')}.`, { mal: true });
     if (location.hash.startsWith('#/resumen')) pintar(); else location.hash = '#/resumen';
-  } else pintar();
+  } else if (mi && !location.hash.startsWith('#/inversiones')) location.hash = '#/inversiones';
+  else pintar();
+}
+
+const esDeMyInvestor = (a, r) => new Promise((ok) => {
+  dialogo({ titulo: '¿Es de tu cuenta de MyInvestor?' }, (cerrar) => {
+    const responder = (v) => () => { ok(v); cerrar(); };
+    return h('div.form', {}, h('p', {}, `«${a.name}» parece el extracto de una cuenta, con ${plural(r.movimientos, 'movimiento', 'movimientos')}, pero no dice de qué banco es.`),
+      h('div.d-pie', {}, h('button.boton', { type: 'button', onclick: responder(false) }, 'No, no lo subas'), h('button.boton.pri', { type: 'button', onclick: responder(true) }, 'Sí, es de MyInvestor')));
+  }).addEventListener('close', () => ok(false));
+});
+
+function deMyInvestor(r) {
+  if (r.myinvestor === 'plusvalias') return avisar(`Tu fondo ${r.isin} vale ${eur(r.valor)}. Has puesto ${eur(r.invertido)}.`);
+  if (r.myinvestor === 'ordenes') return avisar(`${plural(r.nuevas, 'orden nueva', 'órdenes nuevas')} de ${plural(r.fondos, 'fondo', 'fondos')}.`);
+  avisar(`MyInvestor: ${plural(r.nuevos, 'movimiento nuevo', 'movimientos nuevos')}${r.traspasos ? ` y ${plural(r.traspasos, 'traspaso emparejado', 'traspasos emparejados')} con Revolut` : ''}.`);
+  if (r.sustituida) avisar('El extracto sustituye a la cuenta de MyInvestor que habías apuntado a mano, para no contarla dos veces.');
+  if (!r.con_saldo) avisar('Este archivo no trae el saldo. Comprueba que coincide con el de MyInvestor.', { accion: 'Comprobar', alPulsar: () => { location.hash = '#/patrimonio'; } });
+}
+
+/** Si borraste todo y vuelves a subir el extracto, tus decisiones siguen en la copia de seguridad. */
+function recuperar(c) {
+  dialogo({ titulo: '¿Recupero lo que ya habías aclarado?' }, (cerrar) => h('div.form', {},
+    h('p', {}, `En tu copia del ${fecha(c.fecha)} hay ${plural(c.decisiones, 'decisión tuya', 'decisiones tuyas')}: categorías de Bizum y comercios, además de vehículos y pagos anuales. Las pongo en su sitio sin tocar los movimientos.`),
+    h('div.d-pie', {}, h('button.boton', { type: 'button', onclick: cerrar }, 'No, empiezo de cero'),
+      h('button.boton.pri', { type: 'button', onclick: async () => { const r = await intentar(() => enviar('copia_aprender', { archivo: c.archivo })); if (r) { avisar('Recuperado.'); cerrar(); pintar(); } } }, 'Recuperar'))));
 }
 
 /** Resultado de subir el extracto normal de la cuenta, que solo completa datos. */

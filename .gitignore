@@ -1,6 +1,7 @@
 # Tus datos financieros NUNCA se suben a GitHub
 datos/
 *.csv
+*.xls
 *.xlsx
 *.db
 *.sqlite*

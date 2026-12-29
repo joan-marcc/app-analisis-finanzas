@@ -3,12 +3,15 @@
 No adivina: aplica mes a mes tu sueldo, tu gasto habitual, tus pagos anuales y lo que
 apartas. Las inversiones se mantienen en su valor de hoy más lo que aportes: no se
 supone ninguna ganancia. Los vehículos pierden valor al ritmo que tienes puesto.
+
+Tus objetivos de ahorro se llenan con lo que sobra, el que antes vence primero. Si marcas
+que el dinero se gasta (un viaje), sale de tu patrimonio en su fecha.
 """
 
 import datetime as dt
 
 from .finanzas import DIA, dia, fin_mes, mes, sumar_meses
-from . import viajes
+from . import objetivos, viajes
 
 DESTINOS = ("emergencia", "cuenta", "inversion")
 
@@ -16,7 +19,7 @@ DESTINOS = ("emergencia", "cuenta", "inversion")
 def base(L):
     """Supuestos de partida, sacados de tus datos de los últimos 12 meses."""
     desde = max(L.inicio, sumar_meses(L.fin, -12) + DIA)
-    n = max(1.0, (L.fin - desde).days / 30.4)
+    n = max(1.0, (L.dias_con_datos(desde, L.fin) - 1) / 30.4)
     total = de_viajes = 0
     en_viaje = {m["id"] for p in viajes.propuestos(L) for m, si, _ in p["filas"] if si}
     for a in L.flujos(desde, L.fin):
@@ -51,13 +54,33 @@ def simular(L, s, meses):
                 pagos.append((mes(f), c["nombre"], c["importe"]))
             f = sumar_meses(f, c["meses"])
     vehiculos = lambda f: sum(L.valor_bien(b, f) or 0 for b in L.bienes if b["tipo"] in ("coche", "moto", "otro"))
-    puntos, hitos = [], {"emergencia": None, "en_rojo": None}
+    puntos, hitos = [], {"emergencia": None, "en_rojo": None, "objetivos": {}}
+
+    # Lo que ya tienes para cada objetivo se aparta de donde está, para no contarlo dos veces
+    metas = objetivos.activos(L)
+    for o in metas:
+        if o["grupo"] == "inversiones":
+            inversion -= o["ahorrado"]
+        elif o["rol"] == "emergencia":
+            emergencia -= o["ahorrado"]
+        elif o["rol"] == "anual":
+            anual -= o["ahorrado"]
+        elif o["rol"] == "ahorro":
+            ahorro -= o["ahorrado"]
+        else:
+            o["ahorrado"] = min(o["ahorrado"], max(0, cuenta))
+            cuenta -= o["ahorrado"]
+        o["hecho"] = o["gastado"] = False
+        if o["ahorrado"] >= o["importe"]:
+            o["hecho"], hitos["objetivos"][o["id"]] = True, "ya"
 
     def anotar(f, texto, detalles=()):
         fuera = vehiculos(f)
+        apartado = sum(o["ahorrado"] for o in metas)
         puntos.append({"fecha": f.isoformat(), "mes": texto, "cuenta": cuenta, "emergencia": emergencia, "anual": anual,
-                       "ahorro": ahorro, "inversiones": inversion, "vehiculos": fuera, "deudas": deudas,
-                       "patrimonio": cuenta + emergencia + anual + ahorro + inversion + fuera + deudas,
+                       "ahorro": ahorro, "inversiones": inversion, "vehiculos": fuera, "deudas": deudas, "objetivos": apartado,
+                       "objetivos_de": {o["id"]: o["ahorrado"] for o in metas},
+                       "patrimonio": cuenta + emergencia + anual + ahorro + inversion + fuera + deudas + apartado,
                        "pagos": [{"nombre": n, "importe": x} for n, x in detalles]})
 
     anotar(L.fin, "hoy")
@@ -89,10 +112,18 @@ def simular(L, s, meses):
             emergencia += fijo
             sobra -= fijo
         if sobra > 0 and entero:
-            if s["sobrante"] in ("emergencia", "inversion"):
-                aparta = min(sobra, max(0, meta - emergencia))
-                emergencia += aparta
+            def al_fondo(sobra, emergencia):
+                aparta = min(sobra, max(0, meta - emergencia)) if s["sobrante"] in ("emergencia", "inversion") else 0
+                return sobra - aparta, emergencia + aparta
+            if not L.aj["objetivos_antes"]:
+                sobra, emergencia = al_fondo(sobra, emergencia)
+            for o in metas:
+                aparta = 0 if o["hecho"] else min(sobra, o["importe"] - o["ahorrado"])
+                o["ahorrado"] += aparta
                 sobra -= aparta
+                if not o["hecho"] and o["ahorrado"] >= o["importe"]:
+                    o["hecho"], hitos["objetivos"][o["id"]] = True, m
+            sobra, emergencia = al_fondo(sobra, emergencia)
             if s["sobrante"] == "inversion":
                 inversion += sobra
                 sobra = 0
@@ -101,22 +132,45 @@ def simular(L, s, meses):
             hitos["emergencia"] = m
         if not hitos["en_rojo"] and cuenta < 0:
             hitos["en_rojo"] = m
-        anotar(f, m, [*suyos, *previstos])
+        compras = []
+        for o in metas:         # llegada la fecha se gasta; si no está completo, se espera a que lo esté
+            if o["gastar"] and o["hecho"] and not o["gastado"] and m >= mes(dia(o["fecha"])):
+                compras.append((o["nombre"], o["ahorrado"]))
+                o["ahorrado"], o["gastado"] = 0, True
+        anotar(f, m, [*suyos, *previstos, *compras])
     return puntos, hitos
+
+
+def metas(L):
+    """Objetivos con su veredicto, mirando hasta la fecha del último."""
+    lista = objetivos.activos(L)
+    if L.vacio or not lista:
+        return []
+    ultimo = max(dia(o["fecha"]) for o in lista)
+    meses = max(24, min(120, (ultimo.year - L.fin.year) * 12 + ultimo.month - L.fin.month + 12))
+    return objetivos.resumen(L, simular(L, _supuestos(L)[1], meses))
+
+
+def _supuestos(L):
+    """(de partida, los tuyos, cuánto del gasto son viajes)"""
+    partida, de_viajes = base(L)
+    mios = {k: v for k, v in L.aj["previstos"].items() if k in partida}
+    mios["puntuales"] = [p for p in mios.get("puntuales", []) if p["mes"] > mes(L.fin)]
+    return partida, {**partida, **mios}, de_viajes
 
 
 def prevision(L, meses=12):
     if L.vacio:
         return None
-    partida, de_viajes = base(L)
-    mios = {k: v for k, v in L.aj["previstos"].items() if k in partida}
-    mios["puntuales"] = [p for p in mios.get("puntuales", []) if p["mes"] > mes(L.fin)]
-    supuestos = {**partida, **mios}
+    partida, supuestos, de_viajes = _supuestos(L)
     igual, hitos_igual = simular(L, partida, meses)
     cambiado = supuestos != partida
     puntos, hitos = simular(L, supuestos, meses) if cambiado else (igual, hitos_igual)
     plan = L.plan()
-    return {"base": partida, "supuestos": supuestos, "cambiado": cambiado, "gasto_viajes": de_viajes, "cuota": plan["cuota"],
+    desde = max(L.inicio, sumar_meses(L.fin, -12) + DIA)
+    return {"huecos": [[a.isoformat(), b.isoformat()] for a, b in L.huecos_en(desde, L.fin)],
+            "objetivos": [{"id": o["id"], "nombre": o["nombre"], "fecha": o["fecha"], "importe": o["importe"]} for o in objetivos.activos(L)],
+            "base": partida, "supuestos": supuestos, "cambiado": cambiado, "gasto_viajes": de_viajes, "cuota": plan["cuota"],
             "meta": plan["emergencia"]["meta"], "meses_meta": plan["emergencia"]["meses_meta"],
             "igual": {"puntos": igual, "hitos": hitos_igual}, "tuyo": {"puntos": puntos, "hitos": hitos},
             "sobra": supuestos["sueldo"] - supuestos["gasto"] - plan["cuota"], "sobra_igual": partida["sueldo"] - partida["gasto"] - plan["cuota"]}

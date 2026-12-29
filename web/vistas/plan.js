@@ -2,6 +2,7 @@ import { h, pedir, enviar, eur, eur0, pct, num, mesLargo, mesCorto, fecha, titul
 import { linea, lineas, pista, tope, tramo } from '../graficos.js';
 import { pago } from './comun.js';
 import prevision from './prevision.js';
+import objetivos from './objetivos.js';
 
 /** Formulario de pago periódico; también lo usa la ficha de movimiento. */
 export function editarPago(E, c, alGuardar) {
@@ -32,11 +33,12 @@ export function editarPago(E, c, alGuardar) {
   });
 }
 
-const PESTANAS = [['sueldo', 'Reparto del sueldo'], ['fondos', 'Fondos'], ['presupuesto', 'Presupuesto'], ['prevision', 'Previsión']];
+const PESTANAS = [['sueldo', 'Reparto del sueldo'], ['fondos', 'Fondos'], ['presupuesto', 'Presupuesto'], ['objetivos', 'Objetivos'], ['prevision', 'Previsión']];
 
 export default async function plan(ctx) {
   const { E, sub, cabecera, titulo: nombre, recargar } = ctx;
   const pestana = PESTANAS.some(([k]) => k === sub) ? sub : 'sueldo', menu = pestanas('plan', PESTANAS, pestana);
+  if (pestana === 'objetivos') return [cabecera(nombre), menu, await objetivos(ctx)];
   if (pestana === 'prevision') return [cabecera(nombre), menu, await prevision(ctx)];
   const p = await pedir('plan');
   const ing = p.ingreso_mensual;

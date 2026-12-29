@@ -19,9 +19,9 @@ import json
 import re
 from collections import defaultdict
 
-from . import bd
+from . import bd, myinvestor
 from .categorias import categoria_por_nombre
-from .extracto import normalizar
+from .extracto import ExtractoNoValido, leer, normalizar
 
 _PREFIJOS = re.compile(
     r"^(bizum payment to|bizum purchase at|payment from|transfer to|transfer from|cash withdrawal at)\s*:?\s*", re.I)
@@ -92,6 +92,8 @@ class Clasificador:
     def __init__(self, con):
         self.con = con
         self.aj = bd.ajustes(con)
+        self.pares, self.fondo_de = {}, {}      # se rellenan en todo(): traspasos entre tus bancos y compras de fondos
+        self.cobertura = [(r["desde"], r["hasta"], r["banco"]) for r in con.execute("SELECT desde, hasta, banco FROM extractos")]
         self.titular = set(normalizar(self.aj["titular"]).split())
         self.reglas, self.sugeridas = {}, {}
         for r in con.execute("SELECT * FROM reglas ORDER BY id"):
@@ -101,12 +103,13 @@ class Clasificador:
         self.rol = {c["tipo"]: c["rol"] for c in self.cuentas if c["tipo"] != "bolsillo"}
         self.bolsillos = [(normalizar(c["nombre"]), c) for c in self.cuentas if c["tipo"] == "bolsillo"]
         self.id_bolsillos = {c["id"] for _, c in self.bolsillos}
+        self.bancos = {c["id"]: c for c in self.cuentas if c["tipo"] == "banco"}
         self.ventas = [r["fecha"] for r in con.execute(
             "SELECT fecha FROM operaciones WHERE producto='acciones' AND lado='venta'")]
         self.tipos = {c["id"]: c["tipo"] for c in con.execute("SELECT id, tipo FROM categorias")}
         # Cuentas tuyas en otros bancos y movimientos de los bolsillos, para saber a dónde va cada traspaso
         self.fuera = [dict(b) for b in con.execute(
-            "SELECT nombre, cat FROM bienes WHERE tipo='cuenta' AND cat IS NOT NULL AND baja IS NULL")]
+            "SELECT nombre, cat FROM bienes WHERE tipo='cuenta' AND cat IS NOT NULL AND baja IS NULL AND sustituida IS NULL")]
         # Desde cuándo tienes dinero fuera: a partir de ahí, lo que vuelve puede venir de una inversión
         self.sale = min((r["fecha"] for r in con.execute(
             "SELECT fecha, descripcion FROM movimientos WHERE descripcion LIKE 'transfer to %' AND importe < 0")
@@ -134,7 +137,8 @@ class Clasificador:
     def uno(self, m):
         """Devuelve (cat, origen, confianza, revisar, motivo, contra)."""
         r = self._regla(self.reglas, m)
-        if r:
+        # Si se sabe que es un traspaso entre tus dos bancos o la compra de un fondo, eso manda sobre la regla
+        if r and m["id"] not in self.pares and m["id"] not in self.fondo_de:
             return r["cat"], "regla", 1.0, 0, "Regla tuya", self._contra(normalizar(m["descripcion"]), m)
         return self.automatica(m)
 
@@ -143,6 +147,15 @@ class Clasificador:
         n = normalizar(m["descripcion"])
         entra = m["importe"] > 0
         contra = self._contra(n, m)
+
+        if m["id"] in self.pares:
+            banco = self.bancos.get(contra) or self.bancos.get(m["cuenta"])
+            cat = "tsp.propias" if banco["rol"] == "principal" else self._traspaso(banco["rol"])
+            return cat, "estructura", 1.0, 0, "Traspaso entre tus cuentas: sale de una y entra en la otra", contra
+        if m["cuenta"] in self.bancos:
+            r = self._en_myinvestor(m, contra)
+            if r:
+                return r
 
         # Estructura del extracto
         if m["conciliado"]:
@@ -168,7 +181,7 @@ class Clasificador:
         if n.startswith(("payment from", "transfer from")):
             if self._soy_yo(quien):
                 if self.sale and m["fecha"] >= self.sale:
-                    return self._propia("Vuelve dinero tuyo")
+                    return self._propia("Vuelve dinero tuyo", m)
                 return "tsp.propias", "estructura", 0.95, 0, "Lo envías tú desde otra cuenta", None
             if re.search(r"tributari|hacienda", n):
                 return "ing.hacienda", "estructura", 0.95, 0, "Pago de la Agencia Tributaria", None
@@ -190,7 +203,7 @@ class Clasificador:
 
         a_persona = n.startswith(("bizum payment to", "transfer to", "to "))
         if n.startswith("transfer to") and self._soy_yo(quien):
-            return self._propia("Te lo envías a ti mismo")
+            return self._propia("Te lo envías a ti mismo", m)
         if not n.startswith("bizum payment to"):
             cat = categoria_por_nombre(m["clave"])
             if cat:
@@ -206,8 +219,35 @@ class Clasificador:
             return r["cat"], r["origen"], r["confianza"], int(dudosa), r["motivo"] or "Clasificado por Gemini", None
         return "pen.entrada" if entra else "sin.gasto", "nada", 0, 1, "Comercio nuevo", None
 
-    def _propia(self, texto):
+    def _en_myinvestor(self, m, contra):
+        """Movimientos que solo existen en MyInvestor. None = se clasifica como en cualquier banco."""
+        fijos = {"Interes": ("ing.intereses", "Intereses de tu cuenta"),
+                 "Retencion": ("ing.intereses", "Hacienda se queda una parte de tus intereses: se resta de ellos"),
+                 "Comision": ("imp.banco", "Comisión de MyInvestor"), "Promocion": ("ing.otros", "Promoción de MyInvestor"),
+                 "Valores": ("inv.otros", "Traspaso a tu cuenta de valores")}
+        if m["tipo"] in fijos:
+            cat, motivo = fijos[m["tipo"]]
+            return cat, "estructura", 0.95, 0, motivo, None
+        if contra:
+            return "inv.fondos", "estructura", 1.0, 0, ("Compra de un fondo" if m["importe"] < 0 else "Reembolso de un fondo"), contra
+        if m["tipo"] == "Texto":
+            if not self._cubierto(m["fecha"], None):
+                return ("tsp.propias", "supuesto", 0.5, 0,
+                        "Se emparejará con Revolut cuando subas su extracto de esas fechas", None)
+            return ("pen.entrada" if m["importe"] > 0 else "sin.gasto"), "nada", 0, 1, "MyInvestor no dice con quién es", None
+        return None
+
+    def _cubierto(self, fecha, banco):
+        """¿Hay un extracto de ese banco con unos días de margen alrededor de la fecha?"""
+        d = dt.date.fromisoformat(fecha)
+        tope = (d + dt.timedelta(days=5)).isoformat()
+        return any(b == banco and desde <= fecha and tope <= hasta for desde, hasta, b in self.cobertura)
+
+    def _propia(self, texto, m=None):
         """Dinero entre tú y tú. Nunca se da por hecho: si no se sabe a qué cuenta va, se pregunta."""
+        if m and self.bancos and not self.fuera and not self._cubierto(m["fecha"], "myinvestor"):
+            return ("tsp.propias", "supuesto", 0.5, 0,
+                    f"{texto}. Se emparejará cuando subas el extracto de MyInvestor de esas fechas", None)
         if len(self.fuera) == 1:
             return (self.fuera[0]["cat"], "supuesto", 0.5, 1,
                     f"{texto}. Tu única cuenta de fuera es «{self.fuera[0]['nombre']}»", None)
@@ -215,7 +255,11 @@ class Clasificador:
 
     def _contra(self, n, m):
         """Con qué cuenta propia es el movimiento, si es con alguna."""
-        if m["cuenta"] in self.id_bolsillos:
+        if m["id"] in self.pares:
+            return self.pares[m["id"]][1]
+        if m["id"] in self.fondo_de:
+            return self.fondo_de[m["id"]]
+        if m["cuenta"] in self.id_bolsillos or m["cuenta"] in self.bancos:
             return None
         if _FONDO.match(n):
             return "fondo"
@@ -240,6 +284,90 @@ class Clasificador:
             return next((cid for f, cid in self.cruces[m["importe"]] if abs((f - dia).days) <= 1), None)
         return None
 
+    # -- Traspasos entre Revolut y MyInvestor
+
+    def emparejar(self, movs):
+        """{id: (id del otro lado, su cuenta)}. El mismo dinero sale de un banco y entra en el otro: es un solo
+        traspaso, no un gasto y un ingreso. Hace falta el mismo importe, pocos días de diferencia y alguna
+        prueba de que los dos lados son tuyos."""
+        if not self.bancos:
+            return {}
+        def libre(m):
+            # Si tú has dicho que es un gasto o un ingreso, no se toca
+            return not m["conciliado"] and not m["partes"] and not m["enlace"] and (
+                m["origen"] != "usuario" or self.tipos.get(m["cat"]) in ("traspaso", "inversion"))
+        rev = [m for m in movs if m["cuenta"] == "principal" and m["tipo"] not in ("Merchant", "Refund", "ATM") and libre(m)]
+        mis = defaultdict(list)
+        for m in movs:
+            if m["cuenta"] in self.bancos and m["tipo"] in ("Texto", "Others", "Top up", "Fondo") and libre(m):
+                mis[m["importe"]].append(m)
+        posibles = []
+        for a in rev:
+            neto = a["importe"] + a["comision"]     # la comisión no llega al otro lado
+            da = dt.date.fromisoformat(a["fecha"])
+            for b in mis.get(-neto, []):
+                dias = (dt.date.fromisoformat(b["fecha"]) - da).days * (1 if a["importe"] < 0 else -1)
+                prueba = max(self._prueba(a), self._prueba(b))
+                if -2 <= dias <= 6 and prueba:
+                    posibles.append((-prueba, abs(dias), a["fecha"], a["orden"], a, b))
+        pares = {}
+        for *_, a, b in sorted(posibles, key=lambda x: x[:4]):
+            if a["id"] not in pares and b["id"] not in pares:
+                pares[a["id"]], pares[b["id"]] = (b["id"], b["cuenta"]), (a["id"], a["cuenta"])
+        return pares
+
+    def _prueba(self, m):
+        """2: el texto dice que eres tú o nombra al otro banco. 1: lo has clasificado tú como dinero propio. 0: nada."""
+        n = normalizar(m["descripcion"] + " " + (m["original"] or ""))
+        quien = persona(m["detalle"]) or _PREFIJOS.sub("", m["descripcion"])
+        if m["tipo"] != "Fondo" and (self._soy_yo(quien) or ("myinvestor" if m["cuenta"] == "principal" else "revolut") in n):
+            return 2
+        r = self._regla(self.reglas, m)
+        cat = m["cat"] if m["origen"] == "usuario" else r["cat"] if r else None
+        return int(self.tipos.get(cat) in ("traspaso", "inversion"))
+
+    def enlazar_fondos(self, movs):
+        """{id de movimiento: cuenta del fondo}. MyInvestor escribe el nombre del fondo en la cuenta y su ISIN en
+        los demás archivos: se unen por la fecha y el importe de cada compra."""
+        if not self.bancos:
+            return {}
+        fondos = {r["id"]: dict(r) for r in self.con.execute("SELECT * FROM fondos")}
+        compras = defaultdict(list)         # importe -> [(fecha, isin)]
+        for r in self.con.execute("SELECT isin, fecha, importe FROM ordenes WHERE lado NOT LIKE 'traspaso%'"):
+            compras[r["importe"]].append((dt.date.fromisoformat(r["fecha"]), r["isin"]))
+        for f in fondos.values():
+            for x in json.loads(f["lotes"] or "[]"):
+                compras[x["invertido"]].append((dt.date.fromisoformat(x["fecha"]), f["id"]))
+        votos, suyos = defaultdict(lambda: defaultdict(int)), []
+        for m in movs:
+            if m["cuenta"] not in self.bancos or m["id"] in self.pares or m["tipo"] not in ("Fondo", "Texto"):
+                continue
+            dia = dt.date.fromisoformat(m["fecha"])
+            cerca = {i for f, i in compras.get(abs(m["importe"]), []) if abs((f - dia).days) <= 8}
+            if m["tipo"] == "Texto" and (m["importe"] > 0 or not cerca):
+                continue
+            clave = myinvestor.clave_fondo(m["original"] or m["descripcion"])
+            suyos.append((m, clave))
+            for i in cerca:
+                votos[clave][i] += 1
+        alias = {a: f["id"] for f in fondos.values() for a in json.loads(f["alias"] or "[]")}
+        out = {}
+        for clave in {c for _, c in suyos}:
+            isin = alias.get(clave) or (max(votos[clave], key=votos[clave].get) if votos[clave] else None)
+            quien = isin or clave
+            nombre = next(m["original"] or m["descripcion"] for m, c in suyos if c == clave).split("@")[0].strip()
+            if quien not in fondos:
+                fondos[quien] = {"id": quien}
+                self.con.execute("INSERT OR IGNORE INTO fondos (id, nombre) VALUES (?,?)", (quien, nombre))
+            elif not fondos[quien]["nombre"]:
+                self.con.execute("UPDATE fondos SET nombre=? WHERE id=?", (nombre, quien))
+            if isin and clave in fondos:        # antes solo se conocía por el nombre: ahora es el mismo, con ISIN
+                viejo, nuevo = myinvestor.cuenta_fondo(clave), myinvestor.cuenta_fondo(isin)
+                self.con.execute("UPDATE OR REPLACE saldos SET cuenta=? WHERE cuenta=?", (nuevo, viejo))
+                self.con.execute("DELETE FROM fondos WHERE id=?", (clave,))
+            out.update({m["id"]: myinvestor.cuenta_fondo(quien) for m, c in suyos if c == clave})
+        return out
+
     # -- Bizum que devuelve un gasto
 
     def sugerir(self, m, movs):
@@ -258,8 +386,10 @@ class Clasificador:
     def todo(self):
         """Reclasifica todo lo que no has decidido tú."""
         movs = [dict(r) for r in self.con.execute("SELECT * FROM movimientos ORDER BY fecha, orden")]
+        self.pares = self.emparejar(movs)
+        self.fondo_de = self.enlazar_fondos(movs)
         for m in movs:
-            if m["origen"] == "usuario":
+            if m["origen"] == "usuario" and m["id"] not in self.pares:
                 continue
             m["cat"], m["origen"], m["confianza"], m["revisar"], m["motivo"], m["contra"] = self.uno(m)
             m["sugerencia"] = m["enlace"] = None
@@ -274,10 +404,12 @@ class Clasificador:
                     m["cat"], m["enlace"], m["motivo"] = g["cat"], g["id"], "Mismo importe que un gasto reciente"
         self.con.executemany(
             "UPDATE movimientos SET cat=?, origen=?, confianza=?, revisar=?, motivo=?, contra=?, sugerencia=?, enlace=?"
-            " WHERE id=? AND origen IS NOT 'usuario'",
+            " WHERE id=?",
             [(m["cat"], m["origen"], m["confianza"], m["revisar"], m["motivo"], m["contra"], m["sugerencia"],
               m["enlace"], m["id"]) for m in movs if m["origen"] != "usuario"])
         # El vínculo con cuentas propias depende del extracto, no de la categoría elegida
+        self.con.execute("UPDATE movimientos SET pareja=NULL WHERE pareja IS NOT NULL")
+        self.con.executemany("UPDATE movimientos SET pareja=? WHERE id=?", [(p[0], i) for i, p in self.pares.items()])
         self.con.executemany("UPDATE movimientos SET contra=? WHERE id=?",
                              [(self._contra(normalizar(m["descripcion"]), m), m["id"])
                               for m in movs if m["origen"] == "usuario"])
@@ -301,5 +433,18 @@ def poner_al_dia(con, version):
             if es_comercio(m):
                 con.execute("INSERT INTO reglas (clave, cat, origen, confianza) VALUES (?,?,'usuario',1)",
                             (m["clave"], m["cat"]))
+    if not con.execute("SELECT 1 FROM fiscal LIMIT 1").fetchone():
+        _releer_fiscal(con)
     clasificar(con)
     bd.guardar_ajuste(con, "version", version)
+
+
+def _releer_fiscal(con):
+    """Los extractos subidos antes de la 1.2 se releen de la copia guardada para sacar los datos de la renta."""
+    from .importar import guardar_fiscal
+    for e in con.execute("SELECT archivo FROM extractos WHERE banco IS NULL ORDER BY desde, hasta").fetchall():
+        ruta = bd.CARPETA / "extractos" / bd.archivo_seguro(e["archivo"] or "")
+        try:
+            guardar_fiscal(con, leer(ruta.read_bytes(), e["archivo"]))
+        except (OSError, ExtractoNoValido, ValueError):
+            continue        # sin el archivo original, la pantalla lo dirá

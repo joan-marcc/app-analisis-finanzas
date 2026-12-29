@@ -1,6 +1,6 @@
 import { h, anadir, pedir, eur, eur0, pct, mesEje, mesLargo, titulo, pestanas, segmentado, tabla, td, tdr, fecha, nombreCat } from '../util.js';
 import { barras, columnas } from '../graficos.js';
-import { cifras, enlaceMov, observaciones } from './comun.js';
+import { cifras, enlaceMov, observaciones, sinCubrir } from './comun.js';
 import viajes from './viajes.js';
 
 let vista = 'caja', elegida = null;
@@ -14,16 +14,28 @@ export default async function gastos(ctx) {
   const criterio = segmentado([['caja', 'Según se paga'], ['devengo', 'Repartiendo anuales']], vista, (v) => { vista = v; recargar(); }, 'Criterio');
   const cab = cabecera(nombre, { conPeriodo: true, dcha: criterio });
   if (!g.categorias.length) return [cab, menu, h('p.vacio', {}, 'No hay gastos en este periodo.')];
-  return [cab, menu, h('div.pila', {}, resumenGasto(g), pestana === 'critica' ? critica(E, g, periodo) : porCategoria(g, periodo))];
+  return [cab, menu, sinCubrir(E.huecos, periodo), h('div.pila', {}, resumenGasto(g), pestana === 'critica' ? critica(E, g, periodo) : [porCategoria(g, periodo), frenteAlAnterior(g.comparado), !g.comparado && periodo.anual && h('p.suave.peq', {}, 'Cuando haya datos de un año antes, aquí verás la comparación mes a mes.')])];
 }
 
 export function resumenGasto(g) {
   const n = g.meses.length, difiere = g.previo ? (g.total - g.previo) / g.previo : null;
   return cifras(
-    ['Has gastado', eur0(g.total), difiere != null ? `${difiere >= 0 ? '+' : '−'}${pct(Math.abs(difiere))} frente al periodo anterior` : `${eur0(g.total / n)} al mes de media`],
+    ['Has gastado', eur0(g.total), difiere != null ? `${difiere >= 0 ? '+' : '−'}${pct(Math.abs(difiere))} ${g.comparado ? 'frente a los mismos meses del año anterior' : 'frente al periodo anterior'}` : `${eur0(g.total / n)} al mes de media`],
     ['De cada 100 € de sueldo', g.ingreso_mensual ? eur0(100 * 100 * (g.total / n) / g.ingreso_mensual) : '–', g.ingreso_mensual ? `se irían a este ritmo de gasto (sueldo: ${eur0(g.ingreso_mensual)})` : 'indica tu sueldo en Ajustes'],
     ['Imprescindible', pct(g.esencial / g.total), `${eur0(g.esencial)} en gasolina, súper, salud…`],
     ['Comprometido', pct(g.fijo / g.total), `${eur0(g.fijo)} en cuotas y pagos anuales`]);
+}
+
+/** El mismo periodo, un año antes: mes a mes y por categoría. */
+export function frenteAlAnterior(c) {
+  if (!c) return null;
+  const a = c.desde.slice(0, 4), b = c.hasta.slice(0, 4), antes = a === b ? a : `${a}–${b}`, suma = (l) => l.reduce((t, x) => t + x, 0);
+  const hoy = suma(c.ahora.gastos), entonces = suma(c.antes.gastos), dif = hoy - entonces;
+  const cambios = c.grupos.map((g) => ({ ...g, dif: g.ahora - g.antes })).sort((x, y) => Math.abs(y.dif) - Math.abs(x.dif)).filter((g) => g.dif).slice(0, 8);
+  return h('section', {}, titulo('Frente al año anterior', 'Compara los mismos días de los dos años. Si el año no ha terminado, del anterior solo se cuenta hasta la misma fecha.'),
+    h('p', { estilo: { marginBottom: '14px' } }, `Has gastado ${eur(hoy)}; en las mismas fechas de ${antes}, ${eur(entonces)}. `, h('strong', {}, dif ? `${eur(Math.abs(dif))} ${dif > 0 ? 'más' : 'menos'}.` : 'Lo mismo.'), c.incompleto ? ' Faltan días en alguno de los dos años, así que es aproximado.' : ''),
+    h('div.dos', {}, columnas({ etiquetas: mesEje(c.meses).map((m) => m.slice(0, 3)), titulos: c.meses.map(mesLargo), alto: 240, series: [{ nombre: 'Un año antes', color: 'var(--apagado)', valores: c.antes.gastos }, { nombre: 'Ahora', color: 'var(--s1)', valores: c.ahora.gastos }] }),
+      tabla(['Lo que más cambia', { der: antes }, { der: 'Ahora' }, { der: 'Cambio' }], cambios.map((g) => h('tr', {}, td(g.nombre), tdr(eur0(g.antes)), tdr(eur0(g.ahora)), tdr(h('span.n', { clase: g.dif > 0 ? 'neg' : 'pos' }, `${g.dif > 0 ? '+' : ''}${eur0(g.dif)}`)))))));
 }
 
 const totalPorMes = (g) => g.meses.map((_, i) => g.categorias.reduce((t, x) => t + x.serie[i], 0));
@@ -86,6 +98,7 @@ export function fijo(E, g, periodo) {
   return h('div.pila', {}, resumenGasto(g),
     h('section', {}, titulo('Por categoría'), barras(g.categorias.filter((c) => c.total > 0).map((c) => ({ nombre: c.nombre, valor: c.total, nota: pct(c.total / g.total) })), { valor: 'Gasto', etiqueta: 'Gasto por categoría' })),
     n > 1 && h('section', {}, titulo('Gasto de cada mes'), grafica(g, 'Gasto total', totalPorMes(g), g.total)),
+    frenteAlAnterior(g.comparado),
     h('section', {}, titulo('Dónde gastas más'), dondeGastas(g.comercios.filter((k) => k.total > 0).slice(0, 15), periodo, 'Comercio o persona')),
     critica(E, g, periodo));
 }

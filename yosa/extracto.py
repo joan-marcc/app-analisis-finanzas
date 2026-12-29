@@ -66,6 +66,7 @@ class Extracto:
     cuentas: list = field(default_factory=list)
     operaciones: list = field(default_factory=list)
     posiciones: list = field(default_factory=list)   # cripto a cierre
+    fiscal: list = field(default_factory=list)       # ventas, dividendos e intereses con su detalle para la renta
     avisos: list = field(default_factory=list)
 
     def cuenta(self, tipo):
@@ -159,6 +160,10 @@ def _pares(fila):
 
 # ------------------------------------------------------------ CSV y Excel
 
+class NumeroExcel(str):
+    """Una celda numérica de Excel. Se distingue del texto porque «1.850» como texto son mil ochocientos cincuenta."""
+
+
 _NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
 
@@ -201,7 +206,7 @@ def _filas_xlsx(datos):
             return (dt.date(1899, 12, 30) + dt.timedelta(days=int(n))).isoformat()
         if "€" in propios.get(fid, ""):
             return f"{'-' if n < 0 else ''}€{abs(n):.2f}"
-        return repr(n) if n != int(n) else str(int(n))
+        return NumeroExcel(repr(n) if n != int(n) else int(n))
 
     def columna(ref):
         n = 0
@@ -334,14 +339,24 @@ def leer(datos, nombre_archivo=""):
                 dia, f[1], f[2], centimos(f[3]), centimos(f[4]), centimos(f[7])))
         elif tabla == "interes":
             ext.operaciones.append(Operacion(dia, "fondo", "interes", "EUR", 0, centimos(f[6] or f[2])))
+            ext.fiscal.append({"fecha": dia, "producto": "fondo", "clase": "interes", "simbolo": cuenta.nombre if cuenta else "Fondo monetario",
+                               "bruto": centimos(f[2]), "retencion": centimos(f[3]) + centimos(f[4]), "comision": centimos(f[5])})
         elif tabla == "dividendo":
             euros = [c for c in f if "€" in c]
             ext.operaciones.append(Operacion(
                 dia, "acciones", "dividendo", f[1].split()[0], 0, centimos(euros[-1]) if euros else 0))
+            if len(euros) >= 5:     # bruto, retención, otros impuestos, comisión, neto
+                ext.fiscal.append({"fecha": dia, "producto": "acciones", "clase": "dividendo", "simbolo": f[1].removesuffix(" dividend"),
+                                   "bruto": centimos(euros[0]), "retencion": centimos(euros[1]) + centimos(euros[2]),
+                                   "comision": centimos(euros[3])})
         elif tabla == "acc_venta":
             euros = [centimos(c) for c in f if "€" in c]      # precio venta, precio compra, valor venta...
             ext.operaciones.append(Operacion(
                 dia, "acciones", "venta", f[2].split()[-1], _numero(f[6]), abs(euros[2]) if len(euros) > 2 else 0))
+            if len(euros) >= 4:     # precio de venta y compra; valor de venta y compra
+                ext.fiscal.append({"fecha": dia, "producto": "acciones", "clase": "venta", "simbolo": f[2].split()[-1],
+                                   "compra_fecha": fecha(f[1]), "unidades": _numero(f[6]), "venta": abs(euros[2]), "compra": abs(euros[3]),
+                                   "comision": abs(euros[7]) if len(euros) > 7 else 0})
         elif tabla == "acc_compra":
             euros = [centimos(c) for c in f if "€" in c]
             ext.operaciones.append(Operacion(
@@ -350,6 +365,9 @@ def leer(datos, nombre_archivo=""):
         elif tabla == "cri_venta":
             ext.operaciones.append(Operacion(
                 dia, "cripto", "venta", f[2], _numero(f[4]), abs(centimos(f[7])), centimos(f[10])))
+            ext.fiscal.append({"fecha": dia, "producto": "cripto", "clase": "venta", "simbolo": f[2], "compra_fecha": fecha(f[1]),
+                               "unidades": _numero(f[4]), "venta": abs(centimos(f[7])), "compra": abs(centimos(f[8])),
+                               "comision": centimos(f[10])})
         elif tabla == "cri_compra":
             ext.operaciones.append(Operacion(
                 dia, "cripto", "compra", f[1], _numero(f[2]), centimos(f[4]), centimos(f[5])))

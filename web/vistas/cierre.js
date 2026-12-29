@@ -1,7 +1,7 @@
 // Cierre mensual: el mes en una página, comparado con el anterior y con lo normal.
 import { h, pedir, eur, eur0, pct, dinero, signo, fecha, fechaCorta, mesLargo, titulo, tabla, td, tdr, mayus, nombreCat } from '../util.js';
 import { barras, cascada, lineas } from '../graficos.js';
-import { cifras, enlaceMov } from './comun.js';
+import { cifras, enlaceMov, sinCubrir } from './comun.js';
 import { botonGuardar } from './informe.js';
 
 export default async function cierre({ E, q, recargar }) {
@@ -12,8 +12,10 @@ export default async function cierre({ E, q, recargar }) {
     h('div', { estilo: { display: 'flex', flexWrap: 'wrap', gap: '12px 24px', alignItems: 'center', justifyContent: 'space-between' } },
       h('div.paso', {}, paso(c.meses[i - 1], '‹', 'Mes anterior'), h('b', { estilo: { fontSize: '20px', minWidth: '180px' } }, mayus(mesLargo(c.mes))), paso(c.meses[i + 1], '›', 'Mes siguiente')),
       botonGuardar(E, c.informe, recargar)),
+    sinCubrir(c.huecos),
     !c.completo && h('p.nota-c', {}, `Este mes no ha terminado en tus datos: llegan hasta el ${fecha(c.hasta)}.`),
-    cuerpo(E, c));
+    // La primera conclusión repite el aviso de arriba; en el informe guardado sí hace falta
+    cuerpo(E, c.huecos.length ? { ...c, conclusiones: c.conclusiones.slice(1) } : c));
 }
 
 export function cuerpo(E, c) {
@@ -31,7 +33,7 @@ export function cuerpo(E, c) {
         barras(c.categorias.filter((f) => f.gastado > 0 || f.media > 0).map((f) => ({ nombre: f.nombre, valor: f.gastado, marca: f.media == null ? null : Math.max(0, f.media), limite: f.limite, enlace: enlaceMov({ cat: f.id }, periodo) })), { marca: ref })),
       h('section', {}, titulo('Ritmo de gasto', 'Lo que llevabas gastado cada día del mes. Si la línea va por encima de la del mes anterior, ibas más rápido.'),
         lineas({ etiquetas: lista.map(String), titulos: lista.map((x) => `Día ${x}`), nombreEje: 'Día', alto: 260,
-          series: [...(hay ? [{ nombre: 'Mes anterior', color: 'var(--tinta-2)', guion: true, valores: lista.map((x) => dias.anterior[x - 1] ?? null) }] : []), { nombre: mayus(mesLargo(c.mes)), color: 'var(--s2)', valores: lista.map((x) => dias.este[x - 1] ?? null) }] }))),
+          series: [...(dias.anterior.length ? [{ nombre: 'Mes anterior', color: 'var(--tinta-2)', guion: true, valores: lista.map((x) => dias.anterior[x - 1] ?? null) }] : []), { nombre: mayus(mesLargo(c.mes)), color: 'var(--s2)', valores: lista.map((x) => dias.este[x - 1] ?? null) }] }))),
     h('section', {}, titulo('Por qué ha cambiado tu patrimonio'), cascada({ inicial: c.puente.inicial, final: c.puente.final, pasos: c.puente.pasos, nombres: ['Al empezar', 'Al terminar'] })),
     h('div.dos', {},
       h('section', {}, titulo('Los gastos más grandes'), tabla(['Día', 'Dónde', { der: 'Importe' }], c.mayores.map((m) => h('tr', {}, h('td.suave', {}, fechaCorta(m.fecha)), td(m.nombre, h('span.suave.peq', { estilo: { display: 'block' } }, nombreCat(E, m.cat))), tdr(eur(m.importe)))))),

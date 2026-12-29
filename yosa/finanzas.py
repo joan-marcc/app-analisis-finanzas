@@ -8,6 +8,8 @@ Conceptos que usa la aplicación:
 * Devengo: un pago anual se reparte entre los 12 meses que cubre.
 * Un gasto devuelto (Bizum de un amigo) resta del gasto; no es un ingreso.
 * Traspasos e inversiones no son gastos: el dinero sigue siendo tuyo.
+* Un traspaso entre Revolut y MyInvestor son dos movimientos y un solo dinero: están
+  emparejados y nunca cuentan como ingreso, gasto ni doble volumen.
 """
 
 import datetime as dt
@@ -16,10 +18,12 @@ import statistics
 from bisect import bisect_right
 from collections import defaultdict
 
-from . import bd
+from . import bd, myinvestor
 from .clasificar import nombre
 
 DIA = dt.timedelta(days=1)
+MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+         "noviembre", "diciembre"]
 
 # Porcentaje del precio de nuevo que conserva un vehículo según sus años de uso.
 # Fuente: BOE-A-2013-13728, anexo IV (turismos, todoterrenos y motocicletas).
@@ -63,6 +67,12 @@ def eur(c):
     return f"{c / 100:,.2f}".replace(",", "·").replace(".", ",").replace("·", ".") + " €"
 
 
+def tramo(a, b):
+    """«el 5 de enero» o «del 29 de diciembre al 4 de enero»"""
+    f = lambda x: f"{x.day} de {MESES[x.month - 1]}"
+    return f"el {f(a)}" if a == b else f"del {a.day if (a.year, a.month) == (b.year, b.month) else f(a)} al {f(b)}"
+
+
 def dia(texto):
     return dt.date.fromisoformat(texto)
 
@@ -82,14 +92,24 @@ class Libro:
         self.aj = bd.ajustes(con)
         self.cats = {r["id"]: dict(r) for r in con.execute("SELECT * FROM categorias ORDER BY orden")}
         self.cuentas = {r["id"]: dict(r) for r in con.execute("SELECT * FROM cuentas")}
+        self.bancos = {k: c for k, c in self.cuentas.items() if c["tipo"] == "banco"}
+        # Tu dinero del día a día, esté en el banco que esté
+        self.corrientes = {k for k, c in self.cuentas.items() if c["tipo"] == "principal" or
+                           (c["tipo"] == "banco" and c["rol"] == "principal")}
+        self.fondos = {r["id"]: {**dict(r), "lotes": json.loads(r["lotes"] or "[]"), "alias": json.loads(r["alias"] or "[]")}
+                       for r in con.execute("SELECT * FROM fondos ORDER BY nombre")}
+        self.ordenes = [dict(r) for r in con.execute("SELECT * FROM ordenes ORDER BY fecha")]
         self.movs = [dict(r) for r in con.execute("SELECT * FROM movimientos ORDER BY fecha, orden")]
         for m in self.movs:
             m["dia"] = dia(m["fecha"])
-            m["nombre"] = nombre(m["descripcion"], m["contra"], m["detalle"])
+            m["nombre"] = self._nombre(m)
         self.por_id = {m["id"]: m for m in self.movs}
         self.ops = [dict(r) for r in con.execute("SELECT * FROM operaciones ORDER BY fecha, id")]
-        self.extractos = [dict(r) for r in con.execute("SELECT * FROM extractos ORDER BY desde, hasta")]
-        self.bienes = [dict(r) for r in con.execute("SELECT * FROM bienes ORDER BY id")]
+        todos = [dict(r) for r in con.execute("SELECT * FROM extractos ORDER BY desde, hasta")]
+        # El periodo de tus datos lo marca Revolut: los archivos de MyInvestor no traen fechas de principio y fin
+        self.extractos = [e for e in todos if not e["banco"]]
+        self.extractos_mi = [e for e in todos if e["banco"]]
+        self.bienes = [dict(r) for r in con.execute("SELECT * FROM bienes WHERE sustituida IS NULL ORDER BY id")]
         for b in self.bienes:
             b["valores"] = [(dia(v["fecha"]), v["valor"], v["id"]) for v in con.execute(
                 "SELECT * FROM valoraciones WHERE bien=? ORDER BY fecha, id", (b["id"],))]
@@ -106,6 +126,20 @@ class Libro:
         self.asientos = [a for m in self.movs for a in self._asientos(m)]
         self.intereses = [Asiento(dia(o["fecha"]), "ing.intereses", o["importe"], None)
                           for o in self.ops if o["lado"] == "interes"]
+        self.huecos = [(a[1] + DIA, b[0] - DIA) for a, b in zip(self.bloques, self.bloques[1:])]
+        self._preparar_fondos()
+
+    def _nombre(self, m):
+        otro = self.cuentas.get(m["contra"]) if m["pareja"] else None
+        if otro:
+            quien = "Revolut" if otro["tipo"] == "principal" else otro["nombre"]
+            return f"Traspaso {'a' if m['importe'] < 0 else 'desde'} {quien}"
+        if m["contra"] and m["contra"].startswith("if:"):
+            f = self.fondos.get(m["contra"][3:])
+            return f"{'Compra' if m['importe'] < 0 else 'Reembolso'} de {f['nombre'] if f and f['nombre'] else 'un fondo'}"
+        if m["tipo"] in ("Interes", "Retencion"):
+            return ("Intereses" if m["tipo"] == "Interes" else "Retención de los intereses") + f" de {self.cuentas[m['cuenta']]['nombre']}"
+        return nombre(m["descripcion"], m["contra"], m["detalle"])
 
     # ----------------------------------------------------- básicos
 
@@ -244,14 +278,67 @@ class Libro:
             return previos[-1]
         return self.saldos[cid][0][1] if self.saldos[cid] else 0
 
+    def huecos_en(self, desde, hasta):
+        """Días del periodo que no cubre ningún extracto."""
+        return [(max(a, desde), min(b, hasta)) for a, b in self.huecos if a <= hasta and b >= desde]
+
+    def dias_con_datos(self, desde, hasta):
+        return max(1, (hasta - desde).days + 1 - sum((b - a).days + 1 for a, b in self.huecos_en(desde, hasta)))
+
     def _bloque(self, f):
         """Inicio del bloque de extractos que contiene la fecha (o el anterior)."""
         return next((b for b in reversed(self.bloques) if b[0] - DIA <= f), self.bloques[0] if self.bloques else None)
 
     def _aportes(self, cid):
-        """(fecha, importe) que han entrado en una cuenta desde la cuenta principal."""
+        """(fecha, importe) que han entrado en una cuenta desde tus cuentas corrientes."""
         return [(a.fecha, -a.importe) for a in self.asientos
                 if a.mov["contra"] == cid and a.cat != "imp.banco"]
+
+    # ------------------------------------------------ fondos de MyInvestor
+
+    def _preparar_fondos(self):
+        """Junta, para cada fondo, lo que has pagado desde la cuenta y lo que dicen sus archivos."""
+        cubierto = lambda f: any(dia(e["desde"]) <= f <= dia(e["hasta"]) for e in self.extractos_mi
+                                 if e["desde"] != e["hasta"]) and bool(self.bancos)
+        self.sueltos = []           # compras que solo se conocen por el archivo del fondo
+        con_compras = {f["id"] for f in self.fondos.values() if self._aportes(myinvestor.cuenta_fondo(f["id"]))}
+        sin_isin = [i for i in con_compras if not myinvestor.ISIN.fullmatch(i)]
+        for f in self.fondos.values():
+            cid = myinvestor.cuenta_fondo(f["id"])
+            f["aportes"] = self._aportes(cid)
+            f["valores"] = [(d, v) for d, v, c in self.saldos[cid] if c == "valor"]
+            # Hay un fondo que solo conozco por su nombre y otro que solo conozco por su ISIN: pueden ser el
+            # mismo. Hasta que lo confirmes solo cuenta el primero, para no sumar tu dinero dos veces
+            f["dudoso"] = bool(f["id"] not in con_compras and f["valores"] and sin_isin)
+            pagos = [(d, x) for d, x in f["aportes"] if x > 0]
+            extra = []
+            for x in f["lotes"]:
+                d = dia(x["fecha"])
+                igual = next((p for p in pagos if p[1] == x["invertido"] and abs((p[0] - d).days) <= 8), None)
+                if igual:
+                    pagos.remove(igual)
+                elif not cubierto(d):
+                    extra.append((d, x["invertido"]))
+            # Compra ya pagada que el fondo aún no refleja: tarda unos días en ejecutarse
+            f["en_curso"] = 0
+            if f["valores"]:
+                d1, v1 = f["valores"][-1]
+                f["en_curso"] = sum(x for d, x in pagos if d1 - 8 * DIA < d <= d1) if f["lotes"] else 0
+                f["valores"][-1] = (d1, v1 + f["en_curso"])
+            f["aportes"] = sorted(f["aportes"] + extra)
+            if not f["dudoso"]:
+                self.sueltos += extra
+        self.sueltos.sort()
+
+    def valor_indexado(self, f, fecha):
+        """Valor de un fondo: exacto el día que subiste su archivo; después, ese valor más lo que aportes."""
+        if f["baja"] and fecha >= dia(f["baja"]):
+            return 0, False
+        if not f["aportes"] and not f["valores"]:
+            return 0, False
+        primera = min([d for d, _ in f["aportes"]] + [d for d, _ in f["valores"]])
+        puntos = [(primera - DIA, 0)] + [p for p in f["valores"] if p[0] >= primera]
+        return self._entre_puntos(puntos, f["aportes"], fecha)
 
     def valor_fondo(self, f):
         b = self._bloque(f)
@@ -265,12 +352,15 @@ class Libro:
     def valor_inversion(self, cid, f):
         """Valor de acciones o cripto. Exacto en las fechas de extracto; entre medias se
         reparte la ganancia o pérdida según el dinero que había invertido cada día."""
-        puntos = [(d, v) for d, v, _ in self.saldos[cid]]
+        return self._entre_puntos([(d, v) for d, v, _ in self.saldos[cid]], self._aportes(cid), f)
+
+    @staticmethod
+    def _entre_puntos(puntos, aportes, f):
         if not puntos or f < puntos[0][0]:
             return 0, False
         i = bisect_right([d for d, _ in puntos], f) - 1
         d0, v0 = puntos[i]
-        aportes = [(d, x) for d, x in self._aportes(cid) if d > d0]
+        aportes = [(d, x) for d, x in aportes if d > d0]
         valor = v0 + sum(x for d, x in aportes if d <= f)
         if f == d0:
             return v0, False
@@ -326,12 +416,25 @@ class Libro:
         return round(v0 * (1 - tasa) ** ((f - d0).days / 365.25))
 
     def _enviado(self, cat, desde, hasta, saldo=0):
-        """Saldo fuera de Revolut: lo que has mandado menos lo que ha vuelto, sin bajar de cero
+        """Saldo fuera de tus bancos: lo que has mandado menos lo que ha vuelto, sin bajar de cero
         (si vuelve más de lo que se sabía, es que allí había dinero que la aplicación no conocía)."""
         for a in self.asientos:
-            if a.cat == cat and a.mov["cuenta"] == "principal" and not a.mov["contra"] and desde < a.fecha <= hasta:
+            if a.cat == cat and a.mov["cuenta"] not in self._bolsillos and not a.mov["contra"] and desde < a.fecha <= hasta:
                 saldo = max(0, saldo - a.importe)
         return saldo
+
+    @property
+    def _bolsillos(self):
+        return {k for k, c in self.cuentas.items() if c["tipo"] == "bolsillo"}
+
+    def de_camino(self, f):
+        """Traspasos entre tus bancos que han salido de uno y aún no han llegado al otro ese día."""
+        total = 0
+        for m in self.movs:
+            if m["pareja"] and m["importe"] < 0 and m["pareja"] in self.por_id:
+                llega = self.por_id[m["pareja"]]
+                total += llega["importe"] * ((m["dia"] <= f) - (llega["dia"] <= f))
+        return total
 
     def balance(self, f):
         """Todo lo que tienes y debes en una fecha."""
@@ -360,9 +463,20 @@ class Libro:
                                 if camino == recientes else
                                 f"Revolut informa de {eur(dicho)}; aquí se calcula con tus movimientos")
                 poner(cid, "Fondo monetario", "reservas", v, c["rol"], False, nota)
+            elif c["tipo"] == "banco":
+                poner(cid, f"Cuenta {c['nombre']}", "efectivo" if c["rol"] == "principal" else "reservas",
+                      self._saldo_cuenta(cid, f), c["rol"])
             else:
                 v, est = self.valor_inversion(cid, f)
                 poner(cid, c["nombre"], "inversiones", v, "inversion", est)
+        for x in self.fondos.values():
+            v, est = self.valor_indexado(x, f)
+            if v and not x["dudoso"]:
+                poner(myinvestor.cuenta_fondo(x["id"]), x["nombre"] or x["id"], "inversiones", v, "inversion", est)
+        camino = self.de_camino(f)
+        if camino:
+            poner("camino", "De camino entre tus bancos", "efectivo", camino, "principal", False,
+                  "Ha salido de una cuenta y aún no ha entrado en la otra")
         for b in self.bienes:
             v = self.valor_bien(b, f)
             pid = f"bien:{b['id']}"
@@ -379,15 +493,20 @@ class Libro:
         # Dinero enviado a una inversión o un fondo que aún no está dado de alta: se cuenta por lo aportado
         vinculadas = {b["cat"] for b in self.bienes if b["tipo"] == "cuenta"}
         sueltas = {a.cat for a in self.asientos if self.tipo(a.cat) in ("inversion", "traspaso")} - vinculadas
-        for cat in sorted(sueltas):
+        # Lo que ya se ve dentro de un fondo salió de aquí: no se cuenta en los dos sitios
+        comprado = sum(x for d, x in self.sueltos if d <= f)
+        for cat in sorted(sueltas, key=lambda c: (c not in ("inv.fondos", "inv.otros"), c != "inv.fondos", c)):
             v = self._enviado(cat, dt.date.min, f)
+            if cat in ("inv.fondos", "inv.otros", "tsp.propias"):
+                usado = min(v, comprado)
+                v, comprado = v - usado, comprado - usado
             if v and cat == "tsp.propias":
                 poner("aporte:" + cat, "En tus otros bancos", "efectivo", v, "principal", True,
                       "Dinero que te has enviado a ti mismo. Si es una inversión o un fondo, cambia su categoría")
             elif v:
                 inversion = self.tipo(cat) == "inversion"
                 rol = "inversion" if inversion else {"tsp.emergencia": "emergencia", "tsp.anual": "anual"}.get(cat, "ahorro")
-                poner("aporte:" + cat, f"{self.cats[cat]['nombre']} (fuera de Revolut)",
+                poner("aporte:" + cat, f"{self.cats[cat]['nombre']} (en otro sitio)",
                       "inversiones" if inversion else "reservas", v, rol, True,
                       "Contado por lo que has aportado. Da de alta la cuenta en «Bienes y cuentas» para poner su valor real")
         activo = sum(p["valor"] for p in partidas if p["grupo"] != "deudas")
@@ -420,6 +539,10 @@ class Libro:
         for cid in ("acciones", "cripto"):
             if cid in self.cuentas:
                 inversion += v1.get(cid, 0) - v0.get(cid, 0) - sum(x for d, x in self._aportes(cid) if a < d <= b)
+        for x in self.fondos.values():
+            cid = myinvestor.cuenta_fondo(x["id"])
+            if not x["dudoso"]:
+                inversion += v1.get(cid, 0) - v0.get(cid, 0) - sum(y for d, y in x["aportes"] if a < d <= b)
         depreciacion = altas = 0
         for x in self.bienes:
             if x["tipo"] in ("coche", "moto", "otro"):
@@ -440,14 +563,18 @@ class Libro:
             pasos.append({"id": "altas", "nombre": "Bienes nuevos", "valor": altas})
         resto = fin["patrimonio"] - ini["patrimonio"] - sum(p["valor"] for p in pasos)
         if resto:
-            pasos.append({"id": "otros", "nombre": "Traspasos de otros bancos y ajustes", "valor": resto})
+            falta = self.huecos_en(desde, hasta)
+            pasos.append({"id": "hueco", "nombre": "Días sin extracto", "valor": resto} if falta else
+                         {"id": "otros", "nombre": "Traspasos de otros bancos y ajustes", "valor": resto})
         return {"inicial": ini["patrimonio"], "final": fin["patrimonio"], "pasos": [p for p in pasos if p["valor"]]}
 
     # ----------------------------------------------------- flujo de caja
 
     def caja(self, desde, hasta):
-        """Qué ha entrado y salido de la cuenta principal. Cuadra con el banco al céntimo."""
-        dentro = [a for a in self.asientos if a.mov["cuenta"] == "principal" and desde <= a.fecha <= hasta]
+        """Qué ha entrado y salido de tus cuentas corrientes, juntas. Cuadra con los bancos al céntimo.
+        Un traspaso de una a otra sale y entra: se anula solo."""
+        dentro = [a for a in self.asientos if a.mov["cuenta"] in self.corrientes and desde <= a.fecha <= hasta]
+        saldo = lambda f: 0 if self.vacio else sum(self._saldo_cuenta(c, f) for c in self.corrientes)
         por = defaultdict(int)
         for a in dentro:
             t = self.tipo(a.cat)
@@ -469,8 +596,12 @@ class Libro:
         ]
         for s in secciones:
             s["total"] = sum(f["valor"] for f in s["filas"])
-        return {"inicial": self._saldo_cuenta("principal", desde - DIA) if not self.vacio else 0,
-                "final": self._saldo_cuenta("principal", hasta) if not self.vacio else 0,
+        inicial, final = saldo(desde - DIA), saldo(hasta)
+        falta = final - inicial - sum(s["total"] for s in secciones)
+        if falta and self.huecos_en(desde, hasta):
+            secciones.append({"id": "hueco", "nombre": "Días sin extracto", "ayuda": "Entró o salió en días que no cubre ningún extracto.",
+                              "filas": [{"id": "hueco", "nombre": "Diferencia de saldo", "valor": falta}], "total": falta})
+        return {"inicial": inicial, "final": final, "cuentas": [self.cuentas[c]["nombre"] for c in sorted(self.corrientes, key=lambda c: c != "principal")],
                 "secciones": [s for s in secciones if s["filas"]]}
 
     # ---------------------------------------------------------- gastos
@@ -499,7 +630,31 @@ class Libro:
                         "activo": (self.fin - ultimo["dia"]).days <= 45})
         return sorted(out, key=lambda r: -r["importe"])
 
-    def gastos(self, desde, hasta, devengo=False):
+    def comparar(self, desde, hasta, devengo=False):
+        """El mismo periodo un año antes. None si no hay datos de entonces."""
+        a, b = sumar_meses(desde, -12), sumar_meses(hasta + DIA, -12) - DIA
+        if self.vacio or a.replace(day=1) < self.inicio.replace(day=1):
+            return None
+        a = max(a, self.inicio)
+
+        def sumas(x, y):
+            meses, por, grupos = meses_entre(x, y), {"ingreso": defaultdict(int), "gasto": defaultdict(int)}, defaultdict(int)
+            for f in self.flujos(x, y, devengo):
+                t = self.tipo(f.cat)
+                if t in por:
+                    por[t][mes(f.fecha)] += f.importe if t == "ingreso" else -f.importe
+                if t == "gasto":
+                    grupos[self.grupo(f.cat)] -= f.importe
+            return {"ingresos": [por["ingreso"][m] for m in meses], "gastos": [por["gasto"][m] for m in meses]}, grupos, meses
+
+        ahora, g1, meses = sumas(desde, hasta)
+        antes, g0, meses0 = sumas(a, b)
+        grupos = [{"id": g, "nombre": self.cats[g]["nombre"], "ahora": g1[g], "antes": g0[g]} for g in self.cats if g1[g] or g0[g]]
+        return {"desde": a.isoformat(), "hasta": b.isoformat(), "meses": meses, "meses_antes": meses0, "ahora": ahora, "antes": antes,
+                "grupos": sorted(grupos, key=lambda g: -max(g["ahora"], g["antes"])),
+                "incompleto": bool(self.huecos_en(a, b) or self.huecos_en(desde, hasta))}
+
+    def gastos(self, desde, hasta, devengo=False, anual=False):
         meses = meses_entre(desde, hasta)
         pos = {m: i for i, m in enumerate(meses)}
         fijos = {r["clave"] for r in self.recurrentes() if r["activo"]}
@@ -510,8 +665,12 @@ class Libro:
         if desde.day == 1:      # periodo de meses completos: se compara con los mismos meses anteriores
             antes_ini = max(sumar_meses(desde, -len(meses)), self.inicio)
         previos = defaultdict(int)
-        completo = not self.vacio and sumar_meses(desde, -len(meses)) >= self.inicio.replace(day=1) and len(meses) < 12
-        if completo:
+        completo = not self.vacio and sumar_meses(desde, -len(meses)) >= self.inicio.replace(day=1)
+        comparado = self.comparar(desde, hasta, devengo) if anual else None
+        if anual:           # un año se compara con los mismos meses del anterior, no con los justo anteriores
+            completo = bool(comparado)
+            previos.update({g["id"]: g["antes"] for g in comparado["grupos"]} if comparado else {})
+        elif completo:
             for a in self.flujos(antes_ini, desde - DIA, devengo):
                 if self.tipo(a.cat) == "gasto":
                     previos[self.grupo(a.cat)] -= a.importe
@@ -549,7 +708,7 @@ class Libro:
                   "hijas": sorted(({"id": h, "nombre": self.cats[h]["nombre"], "total": t, "esencial": self.esencial(h)}
                                    for h, t in g["hijas"].items() if t), key=lambda h: -h["total"])}
                  for k, g in grupos.items() if g["total"] or any(g["serie"])]
-        return {"meses": meses, "total": total, "previo": sum(previos.values()) if completo else None,
+        return {"meses": meses, "total": total, "previo": sum(previos.values()) if completo else None, "comparado": comparado,
                 "categorias": sorted(filas, key=lambda g: -g["total"]), "esencial": esencial, "fijo": fijo,
                 "comercios": sorted(comercios.values(), key=lambda k: -k["total"]),
                 "recurrentes": self.recurrentes(), "revision": self.revision(desde, hasta, lista, comercios, total)}
@@ -557,7 +716,7 @@ class Libro:
     def revision(self, desde, hasta, lista, comercios, total):
         """Observaciones de un director financiero quisquilloso. Solo hechos comprobables."""
         obs = []
-        dias = max(1, (min(hasta, self.fin) - desde).days + 1)
+        dias = self.dias_con_datos(desde, min(hasta, self.fin))
         al_anio = 365 / dias
 
         meses = meses_entre(desde, hasta)
@@ -619,7 +778,7 @@ class Libro:
         subs = [r for r in self.recurrentes() if r["activo"] and self.grupo(r["cat"]) in ("sus", "dep")]
         if subs:
             s = sum(r["importe"] for r in subs)
-            poner("cuotas", f"{len(subs)} cuotas fijas activas: {eur(s)} al mes",
+            poner("cuotas", f"{len(subs)} {'cuota fija activa' if len(subs) == 1 else 'cuotas fijas activas'}: {eur(s)} al mes",
                   ", ".join(f"{r['nombre']} ({eur(r['importe'])})" for r in subs) + f". Al año son {eur(s * 12)}.",
                   s * 12, partes=[{"nombre": r["nombre"], "valor": r["importe"]} for r in subs])
         return obs
@@ -677,7 +836,7 @@ class Libro:
         if self.vacio:
             return 0
         desde = max(self.inicio, sumar_meses(self.fin, -12) + DIA)
-        n = max(1.0, (self.fin - desde).days / 30.4)
+        n = max(1.0, (self.dias_con_datos(desde, self.fin) - 1) / 30.4)
         total = -sum(a.importe for a in self.flujos(desde, self.fin, True)
                      if self.tipo(a.cat) == "gasto" and (self.esencial(a.cat) or not solo_esencial))
         return max(0, round(total / n))

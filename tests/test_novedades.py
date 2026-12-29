@@ -457,7 +457,7 @@ class Rutas(unittest.TestCase):
         for con in (bd.abrir(":memory:"), cargar(anual()), cargar(enero().mov("2027-01-02", "Mercadona", -1))):
             api = servidor.Api(con)
             for r in ("estado", "resumen", "estados", "gastos", "inversiones", "plan", "patrimonio", "movimientos", "revisar", "reglas",
-                      "calidad", "prevision", "cierre", "informes", "viajes", "copias"):
+                      "calidad", "prevision", "cierre", "informes", "viajes", "copias", "renta", "objetivos"):
                 json.dumps(getattr(api, "get_" + r)({}))
 
     def test_un_informe_se_abre_aislado(self):

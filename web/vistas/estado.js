@@ -1,12 +1,12 @@
 import { h, pedir, eur, eur0, pct, signo, dinero, fecha, mesEje, mesLargo, titulo, pestanas, segmentado, tabla, td, tdr, num } from '../util.js';
 import { cascada, columnas } from '../graficos.js';
-import { cifras, GRUPOS, provisional } from './comun.js';
+import { cifras, GRUPOS, provisional, sinCubrir } from './comun.js';
 
 let vista = 'caja', porMeses = false;
 const abiertos = new Set();
 const suma = (s) => s.reduce((a, b) => a + b, 0);
 
-export default async function estado({ sub, periodo, cabecera, titulo: nombre, recargar }) {
+export default async function estado({ E, sub, periodo, cabecera, titulo: nombre, recargar }) {
   const pestana = ['resultados', 'balance', 'caja'].includes(sub) ? sub : 'resultados';
   const d = await pedir('estados', { ...periodo, vista: pestana === 'resultados' ? vista : 'caja' });
   const cuerpo = { resultados, balance, caja }[pestana](d, recargar);
@@ -14,6 +14,7 @@ export default async function estado({ sub, periodo, cabecera, titulo: nombre, r
   return [
     cabecera(nombre, { conPeriodo: true }),
     pestanas('estado', [['resultados', 'Cuenta de resultados'], ['balance', 'Balance'], ['caja', 'Flujo de caja']], pestana),
+    sinCubrir(E.huecos, periodo),
     pestana === 'resultados' && pend.length ? provisional2(d) : null,
     cuerpo,
   ];
@@ -120,6 +121,6 @@ export function caja(d) {
   filas.push(h('tr.total', {}, td(`Saldo al terminar (${fecha(d.hasta)})`), tdr(dinero(c.final))));
   return h('div.pila', {}, h('section', {}, titulo('Qué ha movido tu cuenta'), cascada({ inicial: c.inicial, final: c.final, pasos: c.secciones.map((s) => ({ nombre: s.nombre, valor: s.total })).filter((s) => s.valor), nombres: ['Saldo al empezar', 'Saldo al terminar'], que: 'Saldo' })),
     h('section', { estilo: { maxWidth: '760px' } },
-    titulo('Flujo de caja de tu cuenta Revolut', 'Todo lo que ha entrado y salido de la cuenta corriente, agrupado por motivo. Cuadra al céntimo con el saldo del banco. Sirve para ver de dónde sale el dinero que gastas: de tu sueldo, de tus ahorros o de vender inversiones.'),
+    titulo('Flujo de caja', 'Todo lo que ha entrado y salido de tus cuentas corrientes, agrupado por motivo. Los traspasos entre ellas no salen. Cuadra al céntimo con los saldos. Sirve para ver de dónde sale el dinero que gastas: de tu sueldo, de tus ahorros o de vender inversiones.'),
     tabla(['', { der: 'Importe' }], filas)));
 }

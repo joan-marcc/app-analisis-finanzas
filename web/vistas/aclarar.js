@@ -1,7 +1,10 @@
 // Bandeja «Por aclarar»: aquí decides lo que la aplicación no puede saber.
-import { h, pedir, enviar, eur, fecha, fechaCorta, titulo, pestanas, selectorCategoria, avisar, intentar, plural, apunte, nombreCat } from '../util.js';
+import { h, pedir, enviar, eur, fecha, fechaCorta, titulo, pestanas, segmentado, selectorCategoria, avisar, intentar, plural, apunte, nombreCat, dialogo, tabla, td, tdr } from '../util.js';
 import { abrirFicha, cambiar } from './ficha.js';
 import calidad from './calidad.js';
+import rapido from './rapido.js';
+
+let modo = 'uno';
 
 export default async function aclarar(ctx) {
   const { E, sub, cabecera, titulo: nombre, recargar } = ctx, pestana = sub === 'calidad' ? sub : 'pendientes';
@@ -10,7 +13,11 @@ export default async function aclarar(ctx) {
   const d = await pedir('revisar');
   const vacia = !d.entradas.length && !d.personas.length && !d.comercios.length && !d.propias.length;
   if (vacia) return [cabecera(nombre), menu, h('div.vacio', {}, h('h2', {}, 'Todo aclarado'), h('p', {}, 'Cada movimiento tiene su categoría. Cuando subas el próximo extracto, lo dudoso aparecerá aquí.'))];
-  return [cabecera(nombre), menu, h('div.pila', {},
+  const ver = segmentado([['uno', 'De uno en uno'], ['lista', 'Todo en una lista']], modo, (v) => { modo = v; recargar(); }, 'Cómo verlo');
+  const propuestas = [...d.entradas, ...d.personas].filter((m) => m.propuesta);
+  const barra = h('div.barra-a', {}, ver, propuestas.length > 1 && h('button.boton', { type: 'button', onclick: () => aceptar(E, propuestas, recargar) }, `Aceptar ${propuestas.length} propuestas`));
+  if (modo === 'uno') return [cabecera(nombre), menu, barra, rapido(E, d, recargar)];
+  return [cabecera(nombre), menu, barra, h('div.pila', {},
     d.propias.length > 0 && h('section', {}, titulo('Dinero entre tus propias cuentas', 'Te lo has enviado a ti mismo, o ha vuelto. No es un gasto ni un ingreso: solo cambia de sitio. Di a qué cuenta va y se recordará para las próximas veces.'),
       h('div.tarjetas', {}, d.propias.map((m) => propia(E, m, recargar)))),
     d.entradas.length > 0 && h('section', {}, titulo('¿De dónde sale este dinero?', 'Un ingreso de verdad aumenta lo que ganas. Si alguien te devuelve su parte de una cena, no has ganado nada: gastaste menos en esa cena. Por eso importa distinguirlos.'),
@@ -19,6 +26,23 @@ export default async function aclarar(ctx) {
       h('div', {}, d.personas.map((m) => fila(E, m, recargar, [m.id])))),
     d.comercios.length > 0 && h('section', {}, titulo('Comercios que no conozco', 'Elige una categoría y se aplicará a todas las compras en ese comercio, también a las futuras.', gemini(d, recargar)),
       h('div', {}, d.comercios.map((m) => fila(E, m, recargar, m.ids, true)))))];
+}
+
+/** Aplica de golpe lo que decidiste en casos iguales, enseñando antes qué va a hacer. */
+function aceptar(E, lista, recargar) {
+  dialogo({ titulo: 'Propuestas según lo que ya decidiste' }, (cerrar) => {
+    const casillas = lista.map((m) => h('input', { type: 'checkbox', marcado: true, 'aria-label': m.nombre }));
+    return h('div.form', {}, h('p.suave', {}, 'Son casos iguales a otros que ya aclaraste: la misma persona o el mismo importe. Quita los que no.'),
+      tabla(['', 'Movimiento', 'Será', { der: 'Importe' }], lista.map((m, i) => h('tr', {}, td(casillas[i]), td(m.nombre, h('span.suave.peq', { estilo: { display: 'block' } }, fecha(m.fecha))), td(nombreCat(E, m.propuesta.cat)), tdr(apunte(m.importe))))),
+      h('div.d-pie', {}, h('button.boton.pri', { type: 'button', onclick: async () => {
+        const grupos = {}, total = { antes: [], reglas: [], reglas_previas: [] };
+        lista.forEach((m, i) => { if (casillas[i].checked) (grupos[m.propuesta.cat] ??= []).push(m.id); });
+        for (const [cat, ids] of Object.entries(grupos)) { const r = await intentar(() => enviar('movimiento', { ids, cat })); if (r) for (const k of Object.keys(total)) total[k].push(...r[k]); }
+        cerrar();
+        avisar(`${plural(total.antes.length, 'movimiento aclarado', 'movimientos aclarados')}.`, { accion: 'Deshacer', alPulsar: async () => { await intentar(() => enviar('deshacer', total)); recargar(); } });
+        recargar();
+      } }, 'Aplicar')));
+  });
 }
 
 const DESTINOS = [['inv.fondos', 'Fondos indexados'], ['inv.otros', 'Otra inversión'], ['tsp.anual', 'Fondo de gastos anuales'], ['tsp.emergencia', 'Fondo de emergencia'], ['tsp.ahorro', 'Otros ahorros'], ['tsp.propias', 'Mi cuenta en otro banco']];

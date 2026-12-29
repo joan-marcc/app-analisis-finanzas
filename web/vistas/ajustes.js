@@ -1,4 +1,5 @@
 import { h, pedir, enviar, eur, fecha, titulo, tabla, td, tdr, campo, intentar, avisar, aCentimos, aTexto, segmentado, pestanas, selectorCategoria, dialogo, pct, plural } from '../util.js';
+import { comoSubir } from './fondos.js';
 
 const PESTANAS = [['general', 'General'], ['clasificacion', 'Clasificación'], ['datos', 'Datos y copias']];
 
@@ -37,14 +38,20 @@ export default async function ajustes({ E, sub, cabecera, titulo: nombre, recarg
         campo('Bizum enviados desde (€)', cambiaEuros(h('input', { valor: aTexto(a.umbral_persona), ...corto }), 'umbral_persona'))))),
     categorias(E, recargar), listaReglas(E, reglas, recargar)];
   const datos = () => [copias(E, copia, recargar, elegir, guardar),
-    h('section.bloque', {}, titulo('Extractos subidos'),
-      E.extractos.length ? tabla(['Archivo', 'Periodo', { der: 'Subido' }], E.extractos.map((x) => h('tr', {}, h('td', { estilo: { overflowWrap: 'anywhere' } }, x.archivo), td(`${fecha(x.desde)} a ${fecha(x.hasta)}`), tdr(fecha(x.importado))))) : h('p.vacio', {}, 'Todavía no has subido ninguno.'),
-      E.huecos.map(([x, y]) => h('p.nota-c', { estilo: { marginTop: '10px' } }, `Te faltan los movimientos del ${fecha(x)} al ${fecha(y)}. Sube un extracto que cubra esas fechas.`))),
-    h('section.bloque', {}, titulo('Empezar de cero'), h('button.boton.peli', { type: 'button', onclick: () => borrarTodo(recargar) }, 'Borrar todos los datos'))];
+    h('section.bloque', {}, titulo('Extractos subidos', null, h('button.boton', { type: 'button', onclick: elegir }, 'Subir extracto')),
+      !E.vacio && h('p', { estilo: { marginBottom: '14px' } }, 'El próximo de Revolut, bájalo desde el ', h('strong', {}, fecha(E.siguiente)), ' o antes. No hace falta borrar nada: los movimientos repetidos no se duplican y conservan lo que hayas decidido.'),
+      E.huecos.map(([x, y]) => h('p.nota-c.ojo', { estilo: { marginBottom: '10px' } }, `Faltan los movimientos ${x === y ? `del ${fecha(x)}` : `del ${fecha(x)} al ${fecha(y)}`}. Sube un extracto que cubra esas fechas.`)),
+      E.extractos.length ? tabla(['Archivo', 'Banco', 'Periodo', { der: 'Subido' }], E.extractos.map((x) => h('tr', {}, h('td', { estilo: { overflowWrap: 'anywhere' } }, x.archivo), td(x.banco ? 'MyInvestor' : 'Revolut'), td(x.desde === x.hasta ? fecha(x.desde) : `${fecha(x.desde)} a ${fecha(x.hasta)}`), tdr(fecha(x.importado))))) : h('p.vacio', {}, 'Todavía no has subido ninguno.'),
+      h('details', { estilo: { marginTop: '16px' } }, h('summary', { estilo: { cursor: 'pointer', fontWeight: 600 } }, 'Qué archivos subir de MyInvestor'), h('div', { estilo: { marginTop: '12px' } }, comoSubir()))),
+    h('section.bloque', {}, titulo('Quitar datos'), h('div.dos', {},
+      h('div.form', {}, h('p', {}, h('strong', {}, 'Vaciar los movimientos. '), 'Quita los extractos y sus movimientos. Se queda todo lo que has enseñado: categorías, Bizum aclarados, vehículos, pagos anuales y objetivos. Si vuelves a subir el extracto, cada cosa vuelve a su sitio.'),
+        h('div', {}, h('button.boton', { type: 'button', disabled: E.vacio, onclick: async () => { if (confirm('¿Vaciar los movimientos? Lo que has aclarado se conserva.') && await intentar(() => enviar('vaciar'))) { avisar('Hecho. Sube tu extracto cuando quieras.'); recargar(); } } }, 'Vaciar movimientos'))),
+      h('div.form', {}, h('p', {}, h('strong', {}, 'Borrarlo todo. '), 'Empieza de cero de verdad: también se olvida lo que has enseñado. Antes se guarda una copia de seguridad.'),
+        h('div', {}, h('button.boton.peli', { type: 'button', onclick: () => borrarTodo(recargar) }, 'Borrar todos los datos')))))];
   return [cabecera(nombre), pestanas('ajustes', PESTANAS, pestana), h('div.pila', {}, { general, clasificacion, datos }[pestana]())];
 }
 
-const MOTIVO = { 'antes-de-actualizar': 'antes de actualizar la aplicación', 'antes-de-restaurar': 'antes de restaurar otra copia', 'antes-de-borrar': 'antes de borrar todo' };
+const MOTIVO = { 'antes-de-actualizar': 'antes de actualizar la aplicación', 'antes-de-restaurar': 'antes de restaurar otra copia', 'antes-de-borrar': 'antes de quitar datos' };
 function copias(E, d, recargar, elegir, guardar) {
   const ruta = h('input', { valor: E.ajustes.carpeta_copias, placeholder: d.carpeta });
   const cambiar = h('button.boton', { type: 'button', onclick: () => guardar({ carpeta_copias: ruta.value }, 'Las próximas copias irán a esa carpeta.') }, 'Cambiar');
@@ -52,14 +59,19 @@ function copias(E, d, recargar, elegir, guardar) {
     if (!confirm(`¿Volver a la copia del ${fecha(c.fecha)}? Antes guardaré una copia de lo que tienes ahora.`)) return;
     if (await intentar(() => enviar('copia_restaurar', { archivo: c.archivo }))) { avisar('Copia restaurada.'); recargar(); }
   };
+  const aprender = async (c) => {
+    if (!confirm(`¿Traer de la copia del ${fecha(c.fecha)} las categorías y decisiones que falten aquí? Tus movimientos y lo que hayas decidido después no cambian.`)) return;
+    const r = await intentar(() => enviar('copia_aprender', { archivo: c.archivo }));
+    if (r) { avisar(r.decisiones ? `${plural(r.decisiones, 'movimiento aclarado', 'movimientos aclarados')} con lo que ya habías decidido.` : 'Recuperado. No había movimientos nuevos que aclarar.'); recargar(); }
+  };
   const ahora = h('button.boton', { type: 'button', onclick: async () => { if (await intentar(() => enviar('copia_ahora'))) { avisar('Copia guardada.'); recargar(); } } }, 'Hacer copia ahora');
   return h('section', {}, titulo('Copia de seguridad', 'Se hace sola unos segundos después de cada cambio, fuera de la carpeta de la aplicación. Si la borras o descargas otra versión, tu trabajo sigue ahí. Se guardan las últimas 30 y una de cada mes. No incluye tu clave de Gemini.'),
     d.error && h('p.nota-c.neg', { estilo: { marginBottom: '14px' } }, d.error),
     h('div.form', { estilo: { maxWidth: '640px', marginBottom: '20px' } },
       campo('Carpeta', h('div.con-sufijo', {}, ruta, cambiar), 'Si pones una carpeta de OneDrive o Google Drive, tus datos saldrán de este ordenador.'),
       h('div.opc', {}, ahora, h('a.boton', { href: '/api/copia', download: true }, 'Descargar copia'), h('button.boton', { type: 'button', onclick: elegir }, 'Restaurar desde un archivo'))),
-    d.copias.length ? [tabla(['Copia', { der: '' }], d.copias.slice(0, 6).map((c) => h('tr', {}, td(`${fecha(c.fecha)}, ${c.hora}`, c.motivo && h('span.suave.peq', {}, `  ${MOTIVO[c.motivo] || c.motivo}`)), tdr(h('button.enlace', { type: 'button', onclick: () => restaurar(c) }, 'Restaurar'))))),
-      d.copias.length > 6 && h('p.suave.peq', { estilo: { marginTop: '8px' } }, `Hay ${plural(d.copias.length - 6, 'copia más', 'copias más')} en la carpeta.`)] : h('p.vacio', {}, 'Aún no hay ninguna: la primera se hará cuando tengas datos.'));
+    d.copias.length ? [tabla(['Copia', { der: '' }], d.copias.slice(0, 6).map((c) => h('tr', {}, td(`${fecha(c.fecha)}, ${c.hora}`, c.motivo && h('span.suave.peq', {}, `  ${MOTIVO[c.motivo] || c.motivo}`)), tdr(h('div.opc', { estilo: { justifyContent: 'flex-end', gap: '16px' } }, h('button.enlace', { type: 'button', onclick: () => aprender(c) }, 'Traer solo lo aclarado'), h('button.enlace', { type: 'button', onclick: () => restaurar(c) }, 'Restaurar')))))),
+      d.copias.length > 6 && h('p.suave.peq', { estilo: { marginTop: '8px' } }, `Hay ${plural(d.copias.length - 6, 'copia más', 'copias más')} en la carpeta.`)] : h('p.vacio', {}, E.vacio ? 'Aún no hay ninguna: la primera se hará cuando tengas datos.' : 'La primera se hará sola en unos segundos.'));
 }
 
 function gemini(E, recargar, guardar) {
@@ -123,7 +135,7 @@ function borrarTodo(recargar) {
   dialogo({ titulo: 'Borrar todos los datos' }, (cerrar) => {
     const i = h('input', { autocomplete: 'off' });
     return h('form.form', { onsubmit: async (e) => { e.preventDefault(); if (await intentar(() => enviar('borrar_todo', { confirmo: i.value }))) { cerrar(); recargar(); } } },
-      h('p', {}, 'Se borrarán movimientos, reglas, bienes y ajustes. No se puede deshacer. Los CSV que subiste seguirán en la carpeta «datos/extractos».'),
+      h('p', {}, 'Se borrarán movimientos, categorías aprendidas, vehículos, planes y ajustes. Si solo quieres volver a subir el extracto, usa «Vaciar movimientos». Antes de borrar guardaré una copia, por si te arrepientes.'),
       campo('Escribe BORRAR para confirmar', i), h('div.d-pie', {}, h('button.boton.peli', {}, 'Borrar todo')));
   });
 }

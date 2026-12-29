@@ -1,5 +1,5 @@
 // Piezas que comparten varias pantallas.
-import { h, eur, fechaCorta, mesLargo, pct } from '../util.js';
+import { h, eur, fecha, fechaCorta, mesLargo, pct } from '../util.js';
 import { leyenda, mini, tramo } from '../graficos.js';
 
 export const GRUPOS = [
@@ -32,6 +32,15 @@ export function observaciones(lista, periodo, meses = []) {
     o.partes?.length > 1 && [tramo(colorear(o.partes), o.titulo), leyenda(colorear(o.partes))])));
 }
 export const enlaceMov = (filtro, periodo) => `#/movimientos?${new URLSearchParams({ ...filtro, desde: periodo.desde, hasta: periodo.hasta })}`;
+
+/** Aviso de días que no cubre ningún extracto. `lista`: [[desde, hasta]] */
+export function sinCubrir(lista, periodo) {
+  const suyos = periodo ? lista.filter(([a, b]) => a <= periodo.hasta && b >= periodo.desde) : lista;
+  if (!suyos.length) return null;
+  const dias = suyos.map(([a, b]) => (a === b ? `el ${fecha(a)}` : `del ${fecha(a)} al ${fecha(b)}`)).join(' y ');
+  return h('div.franja', {}, h('p', {}, h('strong', {}, `Faltan movimientos ${dias}. `), 'Ningún extracto cubre esos días, así que ingresos, gastos y ahorro no están completos. Sube uno que empiece antes.'),
+    h('a.boton', { href: '#/ajustes/datos' }, 'Ver extractos'));
+}
 
 /** Aviso de que las cifras son provisionales mientras haya entradas sin explicar. */
 export function provisional(n, importe) {

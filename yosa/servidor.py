@@ -6,6 +6,7 @@ import mimetypes
 import os
 import threading
 import traceback
+from collections import Counter
 from contextlib import contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,12 +18,14 @@ from .cierre import cierre
 from .clasificar import GENERICAS, clasificar, con_sentido, es_comercio, poner_al_dia
 from .extracto import ExtractoNoValido, normalizar
 from .finanzas import Libro, fin_mes, meses_entre
-from .importar import ANOTACIONES, importar
+from .importar import ANOTACIONES, cuadrar, importar, recordar
+from .myinvestor import cuenta_fondo
+from .renta import renta
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 LIMITE = 64 * 1024 * 1024
 CAMPOS_MOV = ("id", "cuenta", "fecha", "descripcion", "nombre", "tipo", "importe", "saldo", "comision", "conciliado",
-              "clave", "cat", "origen", "confianza", "revisar", "motivo", "nota", "etiqueta", "enlace", "detalle")
+              "clave", "cat", "origen", "confianza", "revisar", "motivo", "nota", "etiqueta", "enlace", "detalle", "pareja", "original")
 
 
 class Aviso(Exception):
@@ -67,16 +70,21 @@ class Api:
         aj["tiene_gemini"] = bool(aj.pop("gemini_clave"))
         # Meses terminados sin informe: solo los que ya tienen todos sus datos
         cerrados = {r["periodo"] for r in self.con.execute("SELECT periodo FROM informes")}
-        completos = [] if L.vacio else [m for m in meses_entre(L.inicio, L.fin) if fin_mes(m) <= L.fin and m not in cerrados]
+        completos = [] if L.vacio else [
+            m for m in meses_entre(L.inicio, L.fin) if fin_mes(m) <= L.fin and m not in cerrados
+            and not L.huecos_en(dt.date(int(m[:4]), int(m[5:]), 1), fin_mes(m))]
         return {"version": VERSION, "vacio": L.vacio, "ajustes": aj, "categorias": list(L.cats.values()),
                 "cuentas": list(L.cuentas.values()), "inicio": L.inicio.isoformat(), "fin": L.fin.isoformat(),
                 "hoy": L.hoy.isoformat(), "ingreso_mensual": L.ingreso_mensual,
                 "revisar": sum(m["revisar"] or 0 for m in L.movs), "sin_cerrar": completos,
                 "copia": self._copia(),
                 "etiquetas": sorted({m["etiqueta"] for m in L.movs if m["etiqueta"]}),
-                "huecos": [[(a[1] + dt.timedelta(1)).isoformat(), (b[0] - dt.timedelta(1)).isoformat()]
-                           for a, b in zip(L.bloques, L.bloques[1:])],
-                "extractos": [{k: e[k] for k in ("id", "archivo", "desde", "hasta", "importado")} for e in L.extractos]}
+                "huecos": [[a.isoformat(), b.isoformat()] for a, b in L.huecos],
+                # Desde el día 1 del último mes: así los extractos se solapan y no queda ningún día suelto
+                "siguiente": L.fin.replace(day=1).isoformat(),
+                "sin_enlazar": [f["id"] for f in L.fondos.values() if f["dudoso"]],
+                "extractos": [{k: e[k] for k in ("id", "archivo", "desde", "hasta", "importado", "banco")}
+                              for e in L.extractos + L.extractos_mi]}
 
     def _copia(self):
         hechas = copias.lista(self.con)
@@ -85,7 +93,8 @@ class Api:
     def get_resumen(self, q):
         L = Libro(self.con)
         c = calidad(L)
-        return {**L.resumen(*self._periodo(L, q)), "tareas": {
+        a, b = self._periodo(L, q)
+        return {**L.resumen(a, b), "comparado": L.comparar(a, b), "objetivos": prevision.metas(L), "tareas": {
             "viajes": [p["nombre"] for p in viajes.propuestos(L)], "calidad": c["comercios"],
             "desacuerdos": c["gemini"]["desacuerdos"]}}
 
@@ -102,6 +111,19 @@ class Api:
         if r:
             r["informe"] = next((i for i in informes.lista(L) if i["periodo"] == r["mes"]), None)
         return r
+
+    def get_renta(self, q):
+        return renta(Libro(self.con), int(q["anio"]) if str(q.get("anio") or "").isdigit() else None)
+
+    def get_objetivos(self, q):
+        L = Libro(self.con)
+        partidas = [] if L.vacio else [{k: p[k] for k in ("id", "nombre", "valor", "grupo")} for p in L.balance(L.fin)["partidas"]
+                                       if p["grupo"] in ("reservas", "inversiones", "efectivo") and not p["id"].startswith(("aporte:", "camino"))
+                                       and p["id"] != "principal"]
+        p = prevision.prevision(L, 36) if not L.vacio else None
+        return {"objetivos": prevision.metas(L), "partidas": partidas, "antes": L.aj["objetivos_antes"],
+                "sobra": p["sobra"] if p else 0, "puntos": p["tuyo"]["puntos"] if p else [], "emergencia": p["tuyo"]["hitos"]["emergencia"] if p else None,
+                "meta": p["meta"] if p else 0}
 
     def get_informes(self, q):
         return {"informes": informes.lista(Libro(self.con)), "carpeta": str(informes.carpeta())}
@@ -128,7 +150,7 @@ class Api:
     def get_gastos(self, q):
         L = Libro(self.con)
         a, b = self._periodo(L, q)
-        g = L.gastos(a, b, q.get("vista") == "devengo")
+        g = L.gastos(a, b, q.get("vista") == "devengo", bool(q.get("anual")))
         ingresos = sum(x.importe for x in L.flujos(a, b) if L.tipo(x.cat) == "ingreso")
         return {**g, "ingresos": ingresos,
                 "ingreso_mensual": L.ingreso_mensual, "desde": a.isoformat(), "hasta": b.isoformat()}
@@ -136,7 +158,26 @@ class Api:
     def get_inversiones(self, q):
         L = Libro(self.con)
         a, b = self._periodo(L, q)
-        return {**L.inversiones(a, b), "balance": L.balance(b), "desde": a.isoformat(), "hasta": b.isoformat()}
+        return {**L.inversiones(a, b), "balance": L.balance(b), "fondos": self._fondos(L), "desde": a.isoformat(), "hasta": b.isoformat()}
+
+    def _fondos(self, L):
+        out = []
+        for f in L.fondos.values():
+            v, estimado = L.valor_indexado(f, max(L.fin, max((d for d, _ in f["valores"]), default=L.fin)))
+            if not f["aportes"] and not f["valores"]:
+                continue
+            suyas = [o for o in L.ordenes if o["isin"] == f["id"]]
+            out.append({"id": f["id"], "nombre": f["nombre"], "valor": v, "estimado": estimado, "puesto": sum(x for _, x in f["aportes"]),
+                        "valorado": f["valores"][-1][0].isoformat() if f["valores"] else None, "en_curso": f["en_curso"],
+                        "dudoso": f["dudoso"], "baja": f["baja"], "participaciones": self._participaciones(suyas),
+                        "aportes": [{"fecha": d.isoformat(), "importe": x} for d, x in f["aportes"]]})
+        return sorted(out, key=lambda f: -f["valor"])
+
+    @staticmethod
+    def _participaciones(ordenes):
+        """Solo si las operaciones dicen si cada una es compra o venta; el listado de órdenes no lo dice."""
+        con_lado = [o for o in ordenes if o["lado"]]
+        return round(sum(o["unidades"] * (1 if o["lado"] in ("compra", "traspaso_entra") else -1) for o in con_lado), 6) if con_lado else None
 
     def get_plan(self, q):
         return Libro(self.con).plan()
@@ -144,7 +185,11 @@ class Api:
     def get_patrimonio(self, q):
         L = Libro(self.con)
         return {"balance": L.balance(L.fin), "bienes": [L.ficha_bien(b) for b in L.bienes],
-                "vehiculos": L.coste_vehiculos(), "hoy": L.hoy.isoformat()}
+                "vehiculos": L.coste_vehiculos(), "hoy": L.hoy.isoformat(),
+                "bancos": [{"id": k, "nombre": c["nombre"], "numero": c["numero"], "rol": c["rol"],
+                            "saldo": L._saldo_cuenta(k, dt.date.max), "hasta": max((m["fecha"] for m in L.movs if m["cuenta"] == k), default=None),
+                            "seguro": any(k2 in ("final", "manual") for _, _, k2 in L.saldos[k])} for k, c in L.bancos.items()],
+                "sustituidas": [dict(r) for r in self.con.execute("SELECT id, nombre FROM bienes WHERE sustituida=1")]}
 
     def _mov(self, L, m):
         out = {k: m[k] for k in CAMPOS_MOV}
@@ -156,6 +201,8 @@ class Api:
     def get_movimientos(self, q):
         L = Libro(self.con)
         ms = L.movs
+        if q.get("cuenta"):
+            ms = [m for m in ms if m["cuenta"] == q["cuenta"]]
         if q.get("desde"):
             ms = [m for m in ms if m["fecha"] >= q["desde"]]
         if q.get("hasta"):
@@ -176,9 +223,15 @@ class Api:
             ms = [m for m in ms if t in normalizar(" ".join((m["nombre"], m["nota"] or "", m["etiqueta"] or "",
                                                              L.cats.get(m["cat"], {}).get("nombre", ""),
                                                              f"{abs(m['importe']) / 100:.2f}")))]
+        # Un traspaso entre tus bancos son dos apuntes: se enseña uno, y no suma como entrada ni como salida
+        if not q.get("cuenta"):
+            vistos = {m["id"] for m in ms}
+            ms = [m for m in ms if not (m["pareja"] and m["importe"] > 0 and m["pareja"] in vistos)]
+        propio = lambda m: L.tipo(m["cat"]) in ("traspaso", "inversion") and not m["partes"]
         return {"movimientos": [self._mov(L, m) for m in reversed(ms)],
-                "entra": sum(m["importe"] for m in ms if m["importe"] > 0),
-                "sale": sum(m["importe"] for m in ms if m["importe"] < 0)}
+                "entra": sum(m["importe"] for m in ms if m["importe"] > 0 and not propio(m)),
+                "sale": sum(m["importe"] for m in ms if m["importe"] < 0 and not propio(m)),
+                "propio": sum(abs(m["importe"]) for m in ms if propio(m))}
 
     def get_movimiento(self, q):
         L = Libro(self.con)
@@ -190,6 +243,8 @@ class Api:
                "comercio": es_comercio(m),
                "reembolsos": [self._mov(L, x) for x in L.movs if x["enlace"] == m["id"]],
                "origen_reembolso": self._mov(L, L.por_id[m["enlace"]]) if m["enlace"] in L.por_id else None}
+        otro = L.por_id.get(m["pareja"])
+        out["pareja"] = otro and {**self._mov(L, otro), "banco": L.bancos[otro["cuenta"]]["nombre"] if otro["cuenta"] in L.bancos else "Revolut"}
         if m["importe"] > 0:
             out["candidatos"] = self._candidatos(L, m)
         return out
@@ -208,17 +263,25 @@ class Api:
         """La bandeja «Por aclarar»: entradas una a una; comercios agrupados."""
         L = Libro(self.con)
         entradas, personas, propias, comercios = [], [], [], {}
-        for m in reversed(L.movs):
-            if not m["revisar"]:
-                continue
+        decididos = [m for m in L.movs if m["origen"] == "usuario" and not m["partes"] and not m["enlace"]]
+        dudosos = [m for m in L.movs if m["revisar"]]
+        for m in reversed(dudosos):
             x = self._mov(L, m)
+            x["propuesta"] = self._propuesta(m, decididos)
+            # Mismo caso exacto: el mismo comercio o persona o, si no se sabe quién es, el mismo importe
+            x["iguales"] = [y["id"] for y in dudosos if y is not m and y["clave"] == m["clave"] and (y["importe"] > 0) == (m["importe"] > 0)
+                            and (y["importe"] == m["importe"] or m["clave"] not in GENERICAS)]
+            # Qué más hiciste esos días: ayuda a acordarse
+            x["cerca"] = [{"nombre": g["nombre"], "importe": g["importe"], "fecha": g["fecha"]} for g in sorted(
+                (g for g in L.movs if g is not m and g["importe"] <= -500 and abs((g["dia"] - m["dia"]).days) <= 3
+                 and L.tipo(g["cat"]) in ("gasto", "pendiente")), key=lambda g: g["importe"])[:4]]
             if L.tipo(m["cat"]) in ("traspaso", "inversion") and not m["conciliado"]:
                 propias.append(x)       # dinero entre tú y tú: falta saber de qué cuenta se trata
             elif m["importe"] > 0:
                 s = json.loads(m["sugerencia"]) if m["sugerencia"] else None
                 x["sugerido"] = self._mov(L, L.por_id[s["enlace"]]) if s and s["enlace"] in L.por_id else None
                 entradas.append(x)
-            elif m["cat"] in ("oci.amigos", "efe.cajero") or m["conciliado"]:
+            elif m["cat"] in ("oci.amigos", "efe.cajero") or m["conciliado"] or m["tipo"] == "Texto":
                 personas.append(x)
             else:
                 g = comercios.setdefault(m["clave"], {**x, "ids": [], "total": 0, "veces": 0})
@@ -228,6 +291,17 @@ class Api:
         return {"entradas": entradas, "personas": personas, "propias": propias,
                 "comercios": sorted(comercios.values(), key=lambda g: g["total"]),
                 "gemini": {"activo": bool(L.aj["gemini_clave"]), "pendientes": len(gemini.desconocidos(self.con))}}
+
+    @staticmethod
+    def _propuesta(m, decididos):
+        """Lo que decidiste tú en casos iguales, si casi siempre fue lo mismo. Solo se propone: decides tú."""
+        conocido = m["clave"] not in GENERICAS
+        iguales = [x["cat"] for x in decididos if (x["importe"] > 0) == (m["importe"] > 0) and x["clave"] == m["clave"]
+                   and (conocido or x["importe"] == m["importe"])]
+        if not iguales:
+            return None
+        cat, n = Counter(iguales).most_common(1)[0]
+        return {"cat": cat, "veces": n} if n >= (1 if conocido else 2) and n >= 0.75 * len(iguales) else None
 
     def get_reglas(self, q):
         return {"reglas": [dict(r) for r in self.con.execute(
@@ -239,7 +313,7 @@ class Api:
 
     # -------------------------------------------------------- escritura
 
-    def post_importar(self, datos, nombre):
+    def post_importar(self, datos, nombre, fecha=None, banco=None):
         if datos[:1] in (b"{", b"\xef") and datos.lstrip(b"\xef\xbb\xbf \r\n")[:1] == b"{":
             try:
                 doc = json.loads(datos.decode("utf-8-sig"))
@@ -252,14 +326,22 @@ class Api:
                 self._configurar(doc)
                 return {"clase": "config"}
             raise Aviso("Ese JSON no es de esta aplicación.")
-        r = importar(self.con, datos, nombre)
+        hoy = dt.date.today()
+        try:
+            fecha = min(dt.date.fromisoformat(fecha), hoy) if fecha else hoy
+        except ValueError:
+            fecha = hoy
+        r = importar(self.con, datos, nombre, fecha, banco)
         if r.get("detalle"):
             return {"clase": "detalle", **r}
+        if r.get("myinvestor") == "dudoso":
+            return {"clase": "dudoso", **r}
         carpeta = bd.CARPETA / "extractos"
         carpeta.mkdir(parents=True, exist_ok=True)
-        limpio = "".join(c if c.isalnum() or c in "-_." else "_" for c in Path(nombre).name)[-120:] or "extracto.csv"
-        (carpeta / limpio).write_bytes(datos)
-        return {"clase": "extracto", **r}
+        (carpeta / bd.archivo_seguro(nombre)).write_bytes(datos)
+        L = Libro(self.con)
+        return {"clase": "myinvestor" if r.get("myinvestor") else "extracto", **r, "olvidado": copias.olvidado(self.con),
+                "huecos": [[a.isoformat(), b.isoformat()] for a, b in L.huecos]}
 
     def _restaurar(self, doc):
         copias.hacer(self.con, "antes-de-restaurar")
@@ -269,6 +351,14 @@ class Api:
 
     def post_copia_restaurar(self, d):
         self._restaurar(copias.leer(self.con, d.get("archivo")))
+
+    def post_copia_aprender(self, d):
+        """Trae de una copia solo lo que enseñaste, sin cambiar los movimientos que tienes ahora."""
+        doc = copias.leer(self.con, d.get("archivo"))
+        copias.hacer(self.con, "antes-de-restaurar")
+        n = copias.aprender(self.con, doc)
+        clasificar(self.con)
+        return {"decisiones": n}
 
     def post_copia_ahora(self, d):
         copias.hacer(self.con)
@@ -427,6 +517,8 @@ class Api:
     def post_ajustes(self, d):
         numeros = {"ingreso_mensual", "aporte_emergencia", "aporte_inversion", "umbral_entrada", "umbral_persona"}
         for k, v in d.items():
+            if k == "objetivos_antes":
+                v = bool(v)
             if k in ("version", "viajes_ignorados", "previstos"):
                 raise Aviso("Ese ajuste no se cambia así.")
             if k == "carpeta_copias":
@@ -459,10 +551,59 @@ class Api:
         return str(p)
 
     def post_cuenta(self, d):
-        if d.get("rol") not in ("emergencia", "anual", "ahorro"):
-            raise Aviso("Opción no válida.")
-        self.con.execute("UPDATE cuentas SET rol=? WHERE id=? AND tipo IN ('fondo','bolsillo')", (d["rol"], d.get("id")))
+        """Para qué usas una cuenta y, en MyInvestor, cuánto hay en ella de verdad."""
+        c = self.con.execute("SELECT * FROM cuentas WHERE id=? AND tipo IN ('fondo','bolsillo','banco')", (d.get("id"),)).fetchone()
+        if not c:
+            raise Aviso("Esa cuenta no existe.")
+        if d.get("rol"):
+            if d["rol"] not in ("emergencia", "anual", "ahorro", *(["principal"] if c["tipo"] == "banco" else [])):
+                raise Aviso("Opción no válida.")
+            self.con.execute("UPDATE cuentas SET rol=? WHERE id=?", (d["rol"], c["id"]))
+        if d.get("saldo") is not None and c["tipo"] == "banco":
+            f = fecha_ok(d.get("fecha") or dt.date.today().isoformat())
+            self.con.execute("DELETE FROM saldos WHERE cuenta=? AND clase='manual'", (c["id"],))
+            self.con.execute("INSERT INTO saldos VALUES (?,?,?,'manual',NULL)", (c["id"], f, entero(d["saldo"])))
+            cuadrar(self.con, c["id"])
         clasificar(self.con)
+
+    def post_fondo(self, d):
+        """Cambia el nombre de un fondo, dice que dos son el mismo o que ya no lo tienes."""
+        f = self.con.execute("SELECT * FROM fondos WHERE id=?", (d.get("id"),)).fetchone()
+        if not f:
+            raise Aviso("Ese fondo no existe.")
+        if d.get("nombre"):
+            self.con.execute("UPDATE fondos SET nombre=? WHERE id=?", (str(d["nombre"]).strip()[:80], f["id"]))
+        if "baja" in d:
+            self.con.execute("UPDATE fondos SET baja=? WHERE id=?", (fecha_ok(d["baja"], True), f["id"]))
+        if d.get("es"):         # el nombre que sale en la cuenta corresponde a este ISIN
+            alias = {*json.loads(f["alias"] or "[]"), str(d["es"])}
+            self.con.execute("UPDATE fondos SET alias=? WHERE id=?", (json.dumps(sorted(alias)), f["id"]))
+            clasificar(self.con)
+
+    def post_fondo_valor(self, d):
+        f = self.con.execute("SELECT * FROM fondos WHERE id=?", (d.get("id"),)).fetchone()
+        if not f:
+            raise Aviso("Ese fondo no existe.")
+        self.con.execute("INSERT OR REPLACE INTO saldos VALUES (?,?,?,'valor',NULL)",
+                         (cuenta_fondo(f["id"]), fecha_ok(d.get("fecha") or dt.date.today().isoformat()), entero(d.get("valor"))))
+
+    def post_objetivo(self, d):
+        nombre = str(d.get("nombre") or "").strip()[:80]
+        if not nombre:
+            raise Aviso("Ponle un nombre al objetivo.")
+        fecha = fecha_ok(d.get("fecha"))
+        if not d.get("id") and fecha <= dt.date.today().isoformat():
+            raise Aviso("La fecha tiene que ser futura.")
+        self._guardar("objetivos", d.get("id"), {
+            "nombre": nombre, "importe": entero(d.get("importe"), 1), "fecha": fecha, "partida": d.get("partida") or None,
+            "ahorrado": entero(d.get("ahorrado") or 0), "gastar": int(bool(d.get("gastar", True)))})
+
+    def post_objetivo_fin(self, d):
+        """conseguido = se archiva; borrar = desaparece."""
+        if d.get("borrar"):
+            self.con.execute("DELETE FROM objetivos WHERE id=?", (d.get("id"),))
+        else:
+            self.con.execute("UPDATE objetivos SET estado='conseguido' WHERE id=?", (d.get("id"),))
 
     def post_compromiso(self, d):
         nombre = str(d.get("nombre") or "").strip()[:80]
@@ -514,6 +655,11 @@ class Api:
             self.post_bien_valor({"bien": bid, "valor": d["valor"], "fecha": d.get("fecha_valor")})
         if tipo == "cuenta":        # puede explicar traspasos a ti mismo que estaban por aclarar
             clasificar(self.con)
+
+    def post_bien_contar(self, d):
+        """Vuelve a contar una cuenta apuntada a mano que el extracto de MyInvestor había sustituido."""
+        self.con.execute("UPDATE bienes SET sustituida=NULL WHERE id=?", (d.get("id"),))
+        clasificar(self.con)
 
     def post_bien_valor(self, d):
         f = fecha_ok(d.get("fecha") or dt.date.today().isoformat())
@@ -581,6 +727,17 @@ class Api:
         self.con.execute("DELETE FROM reglas WHERE id=?", (d.get("id"),))
         clasificar(self.con)
 
+    def post_vaciar(self, d):
+        """Quita los movimientos y los extractos. Se queda todo lo que has enseñado, y vuelve a su sitio al subirlos otra vez."""
+        copias.hacer(self.con, "antes-de-borrar")
+        recordar(self.con)
+        for t in bd.DE_EXTRACTOS:
+            if t == "saldos":       # los que has escrito tú no vienen de ningún extracto
+                self.con.execute("DELETE FROM saldos WHERE extracto IS NOT NULL OR clase='inicial'")
+            elif t != "cuentas":    # guardan para qué usas cada una
+                self.con.execute(f"DELETE FROM {t}")
+        self.con.execute("UPDATE fondos SET lotes=NULL, valorado=NULL")
+
     def post_borrar_todo(self, d):
         if d.get("confirmo") != "BORRAR":
             raise Aviso("Escribe BORRAR para confirmar.")
@@ -610,8 +767,11 @@ class Peticion(BaseHTTPRequestHandler):
                          "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         for k, v in extra:
             self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(cuerpo)
+        try:
+            self.end_headers()
+            self.wfile.write(cuerpo)
+        except ConnectionError:     # has cerrado o recargado la página antes de que llegara la respuesta
+            self.close_connection = True
 
     def _json(self, estado, datos, extra=()):
         self._responder(estado, json.dumps(datos, ensure_ascii=False).encode(), extra=extra)
@@ -691,7 +851,8 @@ class Peticion(BaseHTTPRequestHandler):
         if not f:
             return self._json(404, {"error": "No existe."})
         if ruta == "/api/importar":
-            return self._ejecutar(f, cuerpo, unquote(self.headers.get("X-Archivo") or "extracto.csv"))
+            return self._ejecutar(f, cuerpo, unquote(self.headers.get("X-Archivo") or "extracto.csv"),
+                                  self.headers.get("X-Fecha"), self.headers.get("X-Banco"))
         try:
             datos = json.loads(cuerpo or b"{}")
         except ValueError:

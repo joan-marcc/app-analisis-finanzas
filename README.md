@@ -1,6 +1,6 @@
 # Yo, S.A.
 
-Tus finanzas personales llevadas como las de una empresa. Subes el extracto de Revolut y obtienes tu cuenta de resultados, tu balance, tu flujo de caja y un análisis crítico de tus gastos.
+Tus finanzas personales llevadas como las de una empresa. Subes tus extractos de Revolut y MyInvestor y obtienes tu cuenta de resultados, tu balance, tu flujo de caja y un análisis crítico de tus gastos.
 
 Funciona solo en tu ordenador. No hay servidores, cuentas ni librerías que instalar aparte de Python.
 
@@ -14,12 +14,22 @@ Deja abierta la ventana negra mientras la uses. En Mac o Linux, ejecuta `./abrir
 
 ## Uso de cada mes
 
-1. En Revolut, descarga el extracto consolidado («Consolidated statement»): **en inglés**, en CSV o Excel y con todos los productos. Que empiece siempre antes de donde acaban tus datos: si te quedaste en el 28 de diciembre, pídelo desde el 1 de diciembre.
-2. Arrástralo a la aplicación. Lo repetido no se duplica y lo que ya clasificaste se conserva.
-3. Entra en **Clasificación** y decide lo dudoso.
+1. En Revolut, descarga el extracto consolidado («Consolidated statement»): **en inglés**, en CSV o Excel y con todos los productos. Que empiece siempre antes de donde acaban tus datos: si te quedaste en el 28 de diciembre, pídelo desde el 1 de diciembre. En **Ajustes, Datos y copias** te digo la fecha exacta, y si queda algún día sin cubrir te aviso.
+2. Arrástralo a la aplicación, junto con los archivos de MyInvestor si inviertes allí. No borres nada antes: lo repetido no se duplica y lo que ya clasificaste se conserva.
+3. Entra en **Clasificación** y decide lo dudoso, de uno en uno con los números del teclado. Propone lo mismo que decidiste en casos iguales.
 4. Cuando el mes esté completo, ve a **Informes** y guarda su cierre.
 
 Si el extracto normal de la cuenta («Account statement», en CSV o Excel) dice quién te envía cada Bizum, súbelo también: pone nombre a los que ya tienes y no añade movimientos.
+
+### Qué subir de MyInvestor
+
+| Archivo | Para qué sirve |
+| --- | --- |
+| Movimientos de la cuenta en CSV, o «Resumen de movimientos» en Excel (en la cuenta: «Ver más información», «Documentación») | Empareja los traspasos con Revolut y ve lo que inviertes |
+| «Plusvalías y minusvalías» de cada fondo. No le cambies el nombre: lleva el código del fondo | Dice cuánto vale cada fondo |
+| Órdenes o consulta de operaciones (opcional) | Une el nombre de cada fondo con su código |
+
+El «Extracto de cuenta» es un PDF y no sirve. Estos formatos están comprobados con archivos de ejemplo públicos: si uno tuyo no entra, la aplicación lo dice y no guarda nada.
 
 ## Qué hay en cada pantalla
 
@@ -27,11 +37,11 @@ Si el extracto normal de la cuenta («Account statement», en CSV o Excel) dice 
 | --- | --- |
 | Resumen | Patrimonio neto, reparto, ahorro y lo que tienes pendiente |
 | Estado financiero | Cuenta de resultados, balance y flujo de caja |
-| Gastos | Por categoría, revisión crítica con cuotas, y viajes con su coste real |
-| Inversiones | A dónde va el dinero cada mes, sin rendimientos |
-| Planificación | Reparto del sueldo, fondos, presupuesto y previsión a 12 meses en la que puedes probar cambios |
-| Bienes y cuentas | Vehículos y su depreciación, cuentas de fuera de Revolut y deudas |
-| Informes | Cierre de cada mes frente a lo normal, y archivo de informes guardados con sus gráficas |
+| Gastos | Por categoría, frente al año anterior, revisión crítica con cuotas, y viajes con su coste real |
+| Inversiones | A dónde va el dinero cada mes, y lo que has puesto y lo que vale cada fondo |
+| Planificación | Reparto del sueldo, fondos, presupuesto, objetivos de ahorro y previsión a 12 meses en la que puedes probar cambios |
+| Bienes y cuentas | Vehículos y su depreciación, tu cuenta de MyInvestor, otras cuentas y deudas |
+| Informes | Cierre de cada mes frente a lo normal, datos para la renta, y archivo de informes guardados con sus gráficas |
 | Movimientos | Buscar, corregir, dividir, etiquetar y vincular devoluciones |
 | Clasificación | Lo que falta por aclarar y el control de calidad |
 
@@ -64,15 +74,27 @@ Crea una clave en [Google AI Studio](https://aistudio.google.com/apikey) y péga
 - **Vehículos.** Pierden cada año un porcentaje de lo que valen en ese momento. El 17 % inicial es la media de la tabla de Hacienda para vehículos usados ([BOE-A-2013-13728](https://www.boe.es/buscar/doc.php?id=BOE-A-2013-13728), anexo IV). Si anotas su valor real, manda ese.
 - **Devoluciones.** Un Bizum que te devuelve un gasto resta de ese gasto. No es un ingreso.
 - **Dinero que te envías a ti mismo.** Sigue siendo tuyo: cuenta en tu patrimonio aunque no se sepa a qué cuenta ha ido, y se pregunta.
-- **Lo normal.** La media de los meses anteriores completos, hasta seis.
+- **Traspasos entre Revolut y MyInvestor.** Si sale una cantidad de una cuenta y entra la misma en la otra, con días de diferencia, es un solo traspaso: no cuenta como ingreso ni como gasto y no engorda los totales. Si aún no has subido el otro extracto, el dinero aparece «de camino».
+- **Valor de los fondos.** El del último archivo que subiste, más lo que hayas aportado después.
+- **Lo normal.** La media de los meses anteriores completos, hasta seis. Un mes al que le faltan días no cuenta.
+- **Frente al año anterior.** Compara los mismos días de los dos años.
+- **Objetivos.** Se llenan con lo que te sobra cada mes, primero el que antes vence y después del fondo de emergencia, salvo que digas lo contrario.
+- **Datos para la renta.** Ganancias y pérdidas al vender, intereses, dividendos y retenciones. Las pérdidas restan de las ganancias; si sobran, hasta el 25 % de intereses y dividendos, y el resto se guarda cuatro años ([manual de la Agencia Tributaria](https://sede.agenciatributaria.gob.es/Sede/ayuda/manuales-videos-folletos/manuales-ayuda-presentacion/irpf-2025/8-cumplimentacion-irpf/8_1-base-imponible-general-base-ahorro/8_1_4-compensaciones-partidas-negativas-base-ahorro.html)). Son orientativos: compáralos con tu borrador.
 - **Previsión.** Aplica cada mes tu sueldo y tu gasto medio de los últimos 12 meses, y cada pago anual en su fecha. Las inversiones se quedan en su valor de hoy más lo que aportes: no se supone ninguna ganancia.
 - **Viajes.** Se detectan por varios días seguidos con gastos propios de estar fuera. Nada se marca hasta que lo confirmas.
 
 ## Tus datos
 
-Todo está en la carpeta `datos/`: la base de datos, tus informes y una copia de cada extracto. Git la ignora, así que nunca se sube a GitHub, y también ignora cualquier `.csv` o `.xlsx`. La clave de Gemini se guarda ahí mismo sin cifrar.
+Todo está en la carpeta `datos/`: la base de datos, tus informes y una copia de cada extracto. Git la ignora, así que nunca se sube a GitHub, y también ignora cualquier `.csv`, `.xls` o `.xlsx`. La clave de Gemini se guarda ahí mismo sin cifrar.
 
 La copia de seguridad se hace sola unos segundos después de cada cambio en `Yo SA - copias`, dentro de tu carpeta de usuario. No va a Documentos porque Windows suele subirla a OneDrive. En **Ajustes, Datos y copias** puedes cambiar la carpeta y volver a una copia anterior. Se guardan las 30 últimas y una de cada mes.
+
+### Quitar datos
+
+En **Ajustes, Datos y copias** hay dos opciones:
+
+- **Vaciar movimientos** quita los extractos y conserva todo lo que has enseñado. Al volver a subirlos, cada decisión vuelve a su sitio.
+- **Borrar todos los datos** empieza de cero. Antes guarda una copia y, si vuelves a subir el extracto, ofrece recuperar lo que ya habías aclarado.
 
 ### Actualizar
 
@@ -91,12 +113,12 @@ python -m unittest
 
 | Archivo | Contenido |
 | --- | --- |
-| `yosa/extracto.py` | Lee el CSV o Excel de Revolut |
+| `yosa/extracto.py`, `yosa/myinvestor.py` | Leen los archivos de Revolut y de MyInvestor |
 | `yosa/importar.py` | Lo guarda sin duplicar |
-| `yosa/clasificar.py`, `yosa/gemini.py` | Asignan categorías |
+| `yosa/clasificar.py`, `yosa/gemini.py` | Asignan categorías y emparejan traspasos |
 | `yosa/calidad.py` | Mide el acierto de cada método |
 | `yosa/finanzas.py` | Motor contable |
-| `yosa/cierre.py`, `yosa/prevision.py`, `yosa/viajes.py` | Análisis que se apoyan en el motor |
+| `yosa/cierre.py`, `yosa/prevision.py`, `yosa/objetivos.py`, `yosa/renta.py`, `yosa/viajes.py` | Análisis que se apoyan en el motor |
 | `yosa/informes.py`, `yosa/copias.py` | Informes guardados y copias de seguridad |
 | `yosa/servidor.py` | Servidor local |
 | `web/` | Interfaz |

@@ -40,7 +40,7 @@ def _lugar(m):
 
 
 def _de_viaje(L, m):
-    return m["cuenta"] == "principal" and (L.grupo(m["cat"]) == "via" or _lugar(m) is not None)
+    return m["cuenta"] in L.corrientes and (L.grupo(m["cat"]) == "via" or _lugar(m) is not None)
 
 
 def _tramos(L):
@@ -85,7 +85,7 @@ def propuestos(L):
         alli = {m["dia"] for m in L.movs if a <= m["dia"] <= b and _lugar(m)}
         filas = []
         for m in [*reservas, *(m for m in L.movs if a - un_dia <= m["dia"] <= b + un_dia)]:
-            if L.tipo(m["cat"]) not in ("gasto", "pendiente") or m["clave"] in fijos or m["cuenta"] != "principal":
+            if L.tipo(m["cat"]) not in ("gasto", "pendiente") or m["clave"] in fijos or m["cuenta"] not in L.corrientes:
                 continue
             dentro = a <= m["dia"] <= b
             if _de_viaje(L, m):

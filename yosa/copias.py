@@ -13,7 +13,7 @@ import shutil
 import threading
 from pathlib import Path
 
-from . import bd
+from . import bd, importar
 
 CARPETA = Path(os.environ.get("YOSA_COPIAS") or Path.home() / "Yo SA - copias")
 DIARIAS, MENSUALES, ESPECIALES = 30, 24, 10
@@ -96,6 +96,68 @@ def leer(con, archivo):
         return json.loads(ruta.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise ErrorCopia("No he podido leer esa copia. Prueba con otra.") from e
+
+
+def _decidido(doc):
+    """Cuántas decisiones tuyas hay en una copia."""
+    t = doc.get("tablas", {})
+    return sum(r.get("origen") == "usuario" for r in t.get("reglas", [])) + sum(r.get("origen") == "usuario" for r in t.get("movimientos", []))
+
+
+def olvidado(con):
+    """La copia más nueva con decisiones tuyas, si aquí no hay ninguna: seguramente borraste y has vuelto a empezar."""
+    if con.execute("SELECT 1 FROM movimientos WHERE origen='usuario' UNION SELECT 1 FROM reglas WHERE origen='usuario' LIMIT 1").fetchone():
+        return None
+    for c in lista(con)[:12]:
+        try:
+            n = _decidido(leer(con, c["archivo"]))
+        except ErrorCopia:
+            continue
+        if n:
+            return {**c, "decisiones": n}
+    return None
+
+
+def aprender(con, doc):
+    """Trae de una copia lo que enseñaste (categorías, reglas, vehículos, planes) sin tocar tus movimientos."""
+    if doc.get("formato") != "yosa-copia" or not isinstance(doc.get("tablas"), dict):
+        raise ErrorCopia("El archivo no es una copia de seguridad de Yo, S.A.")
+    t = doc["tablas"]
+
+    def meter(tabla, filas, quitar=()):
+        validas = {r["name"] for r in con.execute(f"PRAGMA table_info({tabla})")} - set(quitar)
+        for f in filas:
+            cols = [c for c in f if c in validas]
+            con.execute(f"INSERT OR IGNORE INTO {tabla} ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [f[c] for c in cols])
+
+    vacia = lambda tabla: not con.execute(f"SELECT 1 FROM {tabla} LIMIT 1").fetchone()
+    meter("categorias", t.get("categorias", []))
+    mias = {(r["clave"], r["importe"], r["origen"]) for r in con.execute("SELECT clave, importe, origen FROM reglas")}
+    meter("reglas", [r for r in t.get("reglas", []) if (r["clave"], r["importe"], r["origen"]) not in mias], quitar=("id",))
+    for tabla in ("compromisos", "presupuestos", "objetivos", "opiniones"):
+        if vacia(tabla):
+            meter(tabla, t.get(tabla, []))
+    if vacia("bienes"):         # van juntas: las valoraciones apuntan a su bien
+        con.execute("DELETE FROM valoraciones")
+        meter("bienes", t.get("bienes", []))
+        meter("valoraciones", t.get("valoraciones", []))
+    tengo = {r["clave"] for r in con.execute("SELECT clave FROM ajustes")}
+    meter("ajustes", [a for a in t.get("ajustes", []) if a["clave"] not in tengo and a["clave"] not in (*bd.LOCALES, "version")])
+    # Lo decidido movimiento a movimiento: se aplica a los que ya están y se guarda para los que vengan
+    n = 0
+    for m in t.get("movimientos", []):
+        if not (m.get("origen") == "usuario" or m.get("nota") or m.get("etiqueta") or m.get("detalle")):
+            continue
+        datos = {k: m.get(k) for k in importar.ANOTACIONES}
+        aqui = con.execute("SELECT origen FROM movimientos WHERE id=?", (m["id"],)).fetchone()
+        if not aqui:
+            con.execute("INSERT OR IGNORE INTO memoria VALUES (?,?,?,?,?,?)", (
+                m["id"], m["cuenta"], m["fecha"], m["descripcion"], m["importe"], json.dumps(datos, ensure_ascii=False)))
+        elif aqui["origen"] != "usuario":
+            con.execute(f"UPDATE movimientos SET {','.join(k + '=?' for k in datos)} WHERE id=?", [*datos.values(), m["id"]])
+            n += m.get("origen") == "usuario"
+    meter("memoria", t.get("memoria", []))
+    return n
 
 
 def recuperar_informes(con):

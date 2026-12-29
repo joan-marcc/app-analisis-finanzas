@@ -2,7 +2,7 @@ import { h, pedir, enviar, eur, eur0, pct, fecha, titulo, tabla, td, tdr, campo,
 import { barras, linea } from '../graficos.js';
 
 const TASA = { coche: 0.17, moto: 0.17, otro: 0.1 };
-const NOMBRE = { coche: 'Coche', moto: 'Moto', otro: 'Otro bien', cuenta: 'Cuenta fuera de Revolut', deuda: 'Deuda' };
+const NOMBRE = { coche: 'Coche', moto: 'Moto', otro: 'Otro bien', cuenta: 'Cuenta en otro sitio', deuda: 'Deuda' };
 const ANADIR = { coche: 'Añadir coche', moto: 'Añadir moto', otro: 'Añadir otro bien', cuenta: 'Añadir cuenta', deuda: 'Añadir deuda' };
 
 export default async function patrimonio({ E, cabecera, titulo: nombre, recargar }) {
@@ -18,9 +18,33 @@ export default async function patrimonio({ E, cabecera, titulo: nombre, recargar
       h('div.dos.a', {}, h('div', {}, h('p.grande', {}, eur0(d.vehiculos.mensual)), h('p', {}, 'al mes entre todos', E.ingreso_mensual ? `, el ${pct(d.vehiculos.mensual / E.ingreso_mensual)} de tu sueldo` : '')),
         h('div', {}, barras(d.vehiculos.filas.map((f) => ({ nombre: f.nombre, valor: f.valor, nota: pct(f.valor / d.vehiculos.total) })), { valor: 'Coste', etiqueta: 'Coste de los vehículos' }),
           h('p', { estilo: { marginTop: '14px' } }, 'Total: ', h('strong', {}, eur(d.vehiculos.total)))))),
-    h('section.bloque', {}, titulo('Cuentas fuera de Revolut y deudas', 'Para lo que no sale en el extracto. Si vinculas la cuenta a una categoría (por ejemplo, fondos indexados en MyInvestor), cada transferencia se sumará sola y solo tendrás que actualizar el valor de vez en cuando.', h('div.opc', {}, anadir('cuenta'), anadir('deuda'))),
+    d.bancos.length > 0 && h('section.bloque', {}, titulo('Tu cuenta en MyInvestor', 'Sale de los movimientos que subes. Los traspasos con Revolut están emparejados: no cuentan como ingreso ni como gasto.'),
+      tabla(['Cuenta', 'Para qué la usas', { der: 'Último movimiento' }, { der: 'Saldo' }, ''], d.bancos.map((b) => h('tr', {}, td(b.nombre, b.numero && h('span.suave.peq', {}, `  acaba en ${b.numero}`)), td(uso(b, recargar)), tdr(b.hasta ? fecha(b.hasta) : '–'), tdr(eur(b.saldo)), tdr(h('button.enlace', { type: 'button', onclick: () => saldoReal(b, d.hoy, recargar) }, 'Corregir saldo'))))),
+      d.bancos.some((b) => !b.seguro) && h('p.nota-c', { estilo: { marginTop: '12px' } }, 'El archivo CSV de MyInvestor no trae el saldo: lo calculo sumando los movimientos. Si no coincide con el que ves allí, corrígelo una vez y ya cuadrará siempre.'),
+      d.sustituidas.map((b) => h('p.suave.peq', { estilo: { marginTop: '10px' } }, `«${b.nombre}», que apuntaste a mano, ya no se cuenta porque la sustituye tu extracto. `, h('button.enlace', { type: 'button', onclick: async () => { if (await intentar(() => enviar('bien_contar', { id: b.id }))) recargar(); } }, 'Contarla también'), ' ', h('button.enlace', { type: 'button', onclick: async () => { if (await intentar(() => enviar('bien_borrar', { id: b.id }))) recargar(); } }, 'Eliminarla')))),
+    h('section.bloque', {}, titulo('Otras cuentas y deudas', 'Para lo que no sale en ningún extracto. Si vinculas la cuenta a una categoría, cada transferencia se sumará sola y solo tendrás que actualizar el valor de vez en cuando. MyInvestor no hace falta apuntarlo aquí: sube sus archivos.', h('div.opc', {}, anadir('cuenta'), anadir('deuda'))),
       resto.length ? tabla(['Nombre', 'Tipo', { der: 'Actualizado' }, { der: 'Valor' }, ''], resto.map((b) => h('tr', {}, td(h('button.enlace', { type: 'button', onclick: () => editarCuenta(E, b, recargar) }, b.nombre)), td(NOMBRE[b.tipo]), tdr(b.valoraciones.length ? fecha(b.valoraciones.at(-1).fecha) : '–'), tdr(eur(b.tipo === 'deuda' ? -Math.abs(b.valor || 0) : b.valor || 0)), tdr(h('button.enlace', { type: 'button', onclick: () => actualizar(b, d.hoy, recargar) }, 'Actualizar valor')))))
         : h('p.vacio', {}, 'No tienes cuentas externas ni deudas apuntadas.')))];
+}
+
+function uso(b, recargar) {
+  const s = h('select', { estilo: { minWidth: '190px' }, 'aria-label': `Para qué usas ${b.nombre}` }, [['principal', 'Cuenta corriente'], ['ahorro', 'Ahorros'], ['emergencia', 'Fondo de emergencia'], ['anual', 'Fondo de gastos anuales']].map(([v, t]) => h('option', { value: v }, t)));
+  s.value = b.rol;
+  s.addEventListener('change', async () => { if (await intentar(() => enviar('cuenta', { id: b.id, rol: s.value }))) recargar(); });
+  return s;
+}
+
+function saldoReal(b, hoy, recargar) {
+  dialogo({ titulo: `Saldo de ${b.nombre}` }, (cerrar) => {
+    const v = h('input', { inputmode: 'decimal', valor: aTexto(b.saldo), required: true }), f = h('input', { type: 'date', valor: b.hasta || hoy, max: hoy });
+    return h('form.form', { onsubmit: async (e) => {
+      e.preventDefault();
+      const c = aCentimos(v.value);
+      if (c == null || c < 0) return avisar('Escribe un importe válido.', { mal: true });
+      if (await intentar(() => enviar('cuenta', { id: b.id, saldo: c, fecha: f.value }))) { cerrar(); recargar(); }
+    } }, h('p.suave', {}, 'Escribe el dinero que había en la cuenta, sin contar los fondos, al acabar ese día.'),
+    h('div.par', {}, campo('Saldo (€)', v), campo('Fecha', f)), h('div.d-pie', {}, h('button.boton.pri', {}, 'Guardar')));
+  });
 }
 
 function ficha(b, hoy, recargar) {
@@ -80,7 +104,7 @@ function editarBien(b, hoy, recargar) {
 function editarCuenta(E, b, recargar) {
   dialogo({ titulo: b.id ? `Editar ${b.nombre}` : ANADIR[b.tipo] }, (cerrar) => {
     const deuda = b.tipo === 'deuda';
-    const nombre = h('input', { valor: b.nombre || '', required: true, placeholder: deuda ? 'Préstamo del coche' : 'MyInvestor' }), valor = h('input', { inputmode: 'decimal' });
+    const nombre = h('input', { valor: b.nombre || '', required: true, placeholder: deuda ? 'Préstamo del coche' : 'Trade Republic' }), valor = h('input', { inputmode: 'decimal' });
     const usos = [['inversion|inv.fondos', 'Invertir en fondos indexados'], ['inversion|inv.otros', 'Otras inversiones'], ['anual|tsp.anual', 'Fondo de gastos anuales'], ['emergencia|tsp.emergencia', 'Fondo de emergencia'], ['ahorro|tsp.ahorro', 'Otros ahorros'], ['principal|tsp.propias', 'Cuenta corriente en otro banco']];
     const uso = h('select', {}, usos.map(([v, t]) => h('option', { value: v }, t)));
     if (b.rol) uso.value = `${b.rol}|${b.cat || ''}`;
