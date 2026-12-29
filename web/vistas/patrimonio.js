@@ -1,5 +1,5 @@
 import { h, pedir, enviar, eur, eur0, pct, fecha, titulo, tabla, td, tdr, campo, dialogo, intentar, avisar, aCentimos, aTexto, num } from '../util.js';
-import { linea } from '../graficos.js';
+import { barras, linea } from '../graficos.js';
 
 const TASA = { coche: 0.17, moto: 0.17, otro: 0.1 };
 const NOMBRE = { coche: 'Coche', moto: 'Moto', otro: 'Otro bien', cuenta: 'Cuenta fuera de Revolut', deuda: 'Deuda' };
@@ -16,7 +16,8 @@ export default async function patrimonio({ E, cabecera, titulo: nombre, recargar
     h('div.dos', {}, vehiculos.map((b) => ficha(b, d.hoy, recargar)))),
     d.vehiculos?.filas.length > 0 && h('section.bloque', {}, titulo('Lo que te cuestan de verdad', 'Suma lo que pagas por tus vehículos y lo que pierden de valor. Es el dato que miraría una empresa antes de decidir si le compensa tener flota.', h('span.suave.peq', {}, `Del ${fecha(d.vehiculos.desde)} al ${fecha(d.vehiculos.hasta)}`)),
       h('div.dos.a', {}, h('div', {}, h('p.grande', {}, eur0(d.vehiculos.mensual)), h('p', {}, 'al mes entre todos', E.ingreso_mensual ? `, el ${pct(d.vehiculos.mensual / E.ingreso_mensual)} de tu sueldo` : '')),
-        tabla(['Concepto', { der: 'Coste' }], [...d.vehiculos.filas.map((f) => h('tr', {}, td(f.nombre), tdr(eur(f.valor)))), h('tr.total', {}, td('Total'), tdr(eur(d.vehiculos.total)))]))),
+        h('div', {}, barras(d.vehiculos.filas.map((f) => ({ nombre: f.nombre, valor: f.valor, nota: pct(f.valor / d.vehiculos.total) })), { valor: 'Coste', etiqueta: 'Coste de los vehículos' }),
+          h('p', { estilo: { marginTop: '14px' } }, 'Total: ', h('strong', {}, eur(d.vehiculos.total)))))),
     h('section.bloque', {}, titulo('Cuentas fuera de Revolut y deudas', 'Para lo que no sale en el extracto. Si vinculas la cuenta a una categoría (por ejemplo, fondos indexados en MyInvestor), cada transferencia se sumará sola y solo tendrás que actualizar el valor de vez en cuando.', h('div.opc', {}, anadir('cuenta'), anadir('deuda'))),
       resto.length ? tabla(['Nombre', 'Tipo', { der: 'Actualizado' }, { der: 'Valor' }, ''], resto.map((b) => h('tr', {}, td(h('button.enlace', { type: 'button', onclick: () => editarCuenta(E, b, recargar) }, b.nombre)), td(NOMBRE[b.tipo]), tdr(b.valoraciones.length ? fecha(b.valoraciones.at(-1).fecha) : '–'), tdr(eur(b.tipo === 'deuda' ? -Math.abs(b.valor || 0) : b.valor || 0)), tdr(h('button.enlace', { type: 'button', onclick: () => actualizar(b, d.hoy, recargar) }, 'Actualizar valor')))))
         : h('p.vacio', {}, 'No tienes cuentas externas ni deudas apuntadas.')))];

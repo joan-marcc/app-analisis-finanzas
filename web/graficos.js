@@ -1,5 +1,5 @@
-// Gráficos en SVG, sin librerías: columnas, línea y cascada. Todos con globo y tabla de datos.
-import { h, eur, eur0, tabla, td, tdr } from './util.js';
+// Gráficos sin librerías: columnas, líneas, cascada, tramos y barras. Con globo al pasar y tabla de datos.
+import { h, eur, eur0, pct, tabla, td, tdr } from './util.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 function s(nombre, attrs, ...hijos) {
@@ -178,7 +178,7 @@ export function linea({ puntos, nombre, alto = 220, color = 'var(--s1)', desdeCe
 }
 
 /** Cascada: de un total inicial a uno final pasando por cada causa. */
-export function cascada({ inicial, final, pasos, nombres, alto = 290 }) {
+export function cascada({ inicial, final, pasos, nombres, alto = 290, que = 'Patrimonio' }) {
   let ac = inicial;
   const barras = [{ nombre: nombres[0], de: 0, a: inicial, total: true },
     ...pasos.map((p) => { const b = { nombre: p.nombre, de: ac, a: ac + p.valor, valor: p.valor }; ac = b.a; return b; }),
@@ -197,7 +197,7 @@ export function cascada({ inicial, final, pasos, nombres, alto = 290 }) {
       const color = b.total ? 'var(--tinta-2)' : b.valor >= 0 ? 'var(--s1)' : 'var(--s2)';
       const v = b.total ? b.a : b.valor;
       const col = s('g', { class: 'col' }, s('rect', { class: 'zona', x: cx - banda / 2, y: m.a - 16, width: banda, height: alto - m.a - m.b + 16 }), columna(cx - g / 2, y(b.de), y(b.a), g, color));
-      conGlobo(col, b.nombre, [{ nombre: b.total ? 'Patrimonio' : 'Cambio', valor: (b.total || v < 0 ? '' : '+') + eur(v), color }]);
+      conGlobo(col, b.nombre, [{ nombre: b.total ? que : 'Cambio', valor: (b.total || v < 0 ? '' : '+') + eur(v), color }]);
       svg.append(col, s('text', { x: cx, y: Math.min(y(b.de), y(b.a)) - 7, 'text-anchor': 'middle', class: 'fuerte', stroke: 'var(--papel)', 'stroke-width': 4, 'paint-order': 'stroke', 'pointer-events': 'none' }, (b.total || v < 0 ? '' : '+') + eur0(v)));
       // Etiqueta en varias líneas según el ancho disponible
       const cabe = Math.max(6, Math.floor(banda / 6.3)), lineas = [''];
@@ -222,4 +222,81 @@ export function tramo(partes, etiqueta) {
     caja.append(e);
   }
   return caja;
+}
+
+/**
+ * Varias líneas con la misma escala. series: [{nombre, color, valores, guion}] (null = sin dato)
+ * referencia: {nombre, valor} dibuja una meta horizontal.
+ */
+export function lineas({ etiquetas, titulos, series, alto = 240, referencia, nombreEje = 'Mes', notas = [] }) {
+  const todos = [...series.flatMap((x) => x.valores.filter((v) => v != null)), referencia?.valor ?? 0, 0];
+  const dibujar = (svg, w) => {
+    const vs = marcas(Math.min(...todos), Math.max(...todos, 100)), m = { a: 20, b: 24, i: Math.max(...vs.map((v) => eur0(v).length)) * 6.6 + 14, d: 12 };
+    const [lo, hi] = [vs[0], vs.at(-1)];
+    const y = (v) => m.a + (hi - v) / (hi - lo) * (alto - m.a - m.b);
+    const n = etiquetas.length, x = (i) => m.i + 12 + (n > 1 ? i * (w - m.i - 12 - m.d) / (n - 1) : (w - m.i) / 2);
+    ejes(svg, w, m, alto, vs, y);
+    if (referencia?.valor) {
+      svg.append(s('line', { x1: m.i, x2: w, y1: y(referencia.valor), y2: y(referencia.valor), stroke: 'var(--tinta-2)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4' }),
+        s('text', { x: m.i + 6, y: y(referencia.valor) - 6, class: 'fuerte', stroke: 'var(--papel)', 'stroke-width': 4, 'paint-order': 'stroke' }, `${referencia.nombre}: ${eur0(referencia.valor)}`));
+    }
+    for (const q of series) {
+      const ps = q.valores.map((v, i) => (v == null ? null : [x(i), y(v)])).filter(Boolean);
+      if (ps.length > 1) svg.append(s('path', { d: ps.map(([a, b], i) => `${i ? 'L' : 'M'}${a},${b}`).join(''), fill: 'none', stroke: q.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'stroke-dasharray': q.guion ? '2 5' : null }));
+      if (ps.length) svg.append(s('circle', { cx: ps.at(-1)[0], cy: ps.at(-1)[1], r: 5, fill: q.color, stroke: 'var(--papel)', 'stroke-width': 2 }));
+    }
+    const guia = s('line', { y1: m.a, y2: alto - m.b, stroke: 'var(--eje)', visibility: 'hidden' });
+    const puntos = series.map((q) => s('circle', { r: 5, fill: q.color, stroke: 'var(--papel)', 'stroke-width': 2, visibility: 'hidden' }));
+    svg.append(guia, ...puntos);
+    const paso = n > 1 ? x(1) - x(0) : w - m.i;
+    etiquetas.forEach((_, i) => {
+      const z = s('g', { class: 'col' }, s('rect', { x: x(i) - paso / 2, y: m.a, width: paso, height: alto - m.a - m.b, fill: 'transparent' }));
+      const ver = (si) => () => {
+        guia.setAttribute('visibility', si ? 'visible' : 'hidden'); guia.setAttribute('x1', x(i)); guia.setAttribute('x2', x(i));
+        series.forEach((q, k) => { const v = q.valores[i]; puntos[k].setAttribute('visibility', si && v != null ? 'visible' : 'hidden'); if (v != null) { puntos[k].setAttribute('cx', x(i)); puntos[k].setAttribute('cy', y(v)); } });
+      };
+      z.addEventListener('pointerenter', ver(true)); z.addEventListener('pointerleave', ver(false)); z.addEventListener('focus', ver(true)); z.addEventListener('blur', ver(false));
+      conGlobo(z, titulos[i], [...series.filter((q) => q.valores[i] != null).map((q) => ({ nombre: q.nombre, valor: eur(q.valores[i]), color: q.color })), ...(notas[i] || [])]);
+      svg.append(z);
+    });
+    ejeX(svg, etiquetas, x, alto - 6, paso);
+  };
+  return lienzo(alto, dibujar, leyenda(series), verDatos([nombreEje, ...series.map((q) => ({ der: q.nombre }))],
+    etiquetas.map((_, i) => h('tr', {}, td(titulos[i]), series.map((q) => tdr(q.valores[i] == null ? '–' : eur(q.valores[i])))))));
+}
+
+/**
+ * Barras horizontales comparadas con una marca de referencia.
+ * filas: [{nombre, valor, marca, limite, nota, enlace, color}]
+ */
+export function barras(filas, { marca = 'Lo normal', valor = 'Este mes', etiqueta = 'Comparación' } = {}) {
+  const max = tope(filas), hayMarca = filas.some((f) => f.marca != null), hayLimite = filas.some((f) => f.limite);
+  return h('figure.barras', { 'aria-label': etiqueta },
+    (hayMarca || hayLimite) && h('div.leyenda', {}, h('span', {}, h('i.mues', { estilo: { background: 'var(--s1)' } }), valor), hayMarca && h('span', {}, h('i.rayita'), marca), hayLimite && h('span', {}, h('i.rayita.lim'), 'Tu límite')),
+    filas.map((f) => h('div.f', {}, f.enlace ? h('a', { href: f.enlace }, f.nombre) : h('span', {}, f.nombre), h('span.n', {}, eur(f.valor), f.nota && h('span.suave', {}, ` ${f.nota}`)), pista(f, max, { marca, valor }))));
+}
+export const tope = (filas) => Math.max(1, ...filas.flatMap((f) => [f.valor, f.marca || 0, f.limite || 0]));
+/** Una sola barra con sus marcas, a escala de `max`. Sirve también dentro de una tabla. */
+export function pista(f, max, { marca = 'Lo normal', valor = 'Este mes' } = {}) {
+  const sitio = (v) => `${Math.max(0, 100 * v / max)}%`, color = f.color || 'var(--s1)';
+  const e = h('div.pista', {}, f.valor > 0 && h('i.b', { estilo: { width: sitio(f.valor), background: color } }), f.marca != null && h('i.m', { estilo: { left: sitio(f.marca) } }), f.limite && h('i.m.lim', { estilo: { left: sitio(f.limite) } }));
+  conGlobo(e, f.nombre, [{ nombre: valor, valor: eur(f.valor), color }, ...(f.marca != null ? [{ nombre: marca, valor: eur(f.marca) }] : []), ...(f.limite ? [{ nombre: 'Tu límite', valor: eur(f.limite) }] : [])]);
+  return e;
+}
+
+/** Gráfica diminuta para acompañar a una frase: una barra por mes. */
+export function mini(valores, titulos) {
+  const max = Math.max(1, ...valores.map(Math.abs));
+  return h('div.mini', { role: 'group', 'aria-label': 'Por meses' }, valores.map((v, i) => {
+    const e = h('span', {}, h('i', { clase: v < 0 ? 'baja' : '', estilo: { height: `${v ? Math.max(6, 100 * Math.abs(v) / max) : 0}%` } }));
+    conGlobo(e, titulos[i], [{ nombre: 'Importe', valor: eur(v), color: 'var(--s1)' }]);
+    return e;
+  }));
+}
+
+/** Reparto con su lista: barra de tramos y, debajo, cada parte con importe y porcentaje. */
+export function reparto(partes, etiqueta, { sobre } = {}) {
+  const visibles = partes.filter((p) => p.valor > 0), total = sobre || visibles.reduce((t, p) => t + p.valor, 0);
+  return h('div', {}, tramo(visibles, etiqueta), h('ul.lista-l', {}, visibles.map((p) => h('li', {}, h('i.mues', { estilo: { background: p.color } }),
+    p.enlace ? h('a', { href: p.enlace, estilo: { color: 'inherit' } }, p.nombre) : h('span', {}, p.nombre, p.nota && h('span.suave.peq', {}, `  ${p.nota}`)), h('span.n', {}, eur(p.valor)), h('span.n.suave.der', { estilo: { width: '44px' } }, pct(p.valor / total))))));
 }

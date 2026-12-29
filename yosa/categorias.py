@@ -109,50 +109,56 @@ CATEGORIAS = [
 
 # Orden importante: gana la primera que coincide.
 _REGLAS = [
+    # Excepciones: nombres que otra regla más general confundiría
+    ("com.super", r"\bla sirena\b"),
+    ("com.fuera", r"^(bar|cafe|cafeteria|restaurant|restaurante)\b|\bbon dia\b|\bviena\b|pans (and |i )?company|five guys|tagliatella|honest greens|\budon\b"),
+    ("dep.cuotas", r"\bclub (de )?(natacio|natacion|tenis|tennis|padel|esportiu|deportivo|atletic|futbol|escalada)|"
+                   r"basic fit|\bdir (diagonal|sabadell|terrassa|campus)|anytime fit"),
+    ("edu.cursos", r"llibreri|libreria|casa del llibre|\babacus\b"),
     # EsclatOil es gasolinera, Esclat es supermercado
     ("veh.gasolina", r"benzoil|gasoils?\b|esclatoil|meroil|\bgalp\b|petrocat|low cost fuel|moeve|cepsa|repsol|"
                      r"\bshell\b|\bbp\b|ballenoil|plenoil|petroprix|petronor|gasoliner|benzinera|carburant|\bavia\b"),
     ("com.caprichos", r"\bforn\b|fleca|pastisseria|panaderia|pasteleria|\bbakery\b|gelat|glaces|iogurteria|yogur|"
-                      r"llao llao|amorino|jijonenca|heladeria|badulaque|granier|dunkin|xurreria|churreria"),
+                      r"llao llao|amorino|jijonenca|heladeria|badulaque|granier|dunkin|xurreria|churreria|\bobrador\b"),
     ("com.super", r"mercadona|caprabo|carrefour|alcampo|\baldi\b|\blidl\b|condis|coviran|eroski|\bvalvi\b|bon ?area|"
                   r"\bconsum\b|\bdia\b|supermerca|coaliment|fruteria|\bproximo\b|\bspar\b|hipercor|lotus s|7 eleven|"
-                  r"\besclat\b|ahorramas|el corte ingles super|bon preu|ametller|veritas"),
+                  r"\besclat\b|ahorramas|el corte ingles super|bon ?preu|\bsorli\b|ametller|veritas"),
     ("com.fuera", r"mcdonald|burger king|\bkfc\b|kebab|pizz|restaurant|\bbar\b|\bcafe\b|cafeteria|taverna|taberna|"
                   r"tasketa|tasca|frankfu|cocktail|sushi|mercato centrale|eurest|goiko|\bvips\b|taco bell|starbucks|"
                   r"glovo|uber eats|just eat|telepizza|bistro|braseria|cerveceria|\bgrill\b"),
     ("dep.material", r"decathlon|top4sport|sprinter|jd sports|\bnike\b|adidas|intersport|forum sport|barrabes"),
-    ("dep.eventos", r"playtomic|\bpadel\b|\bpista\b|inscripci|marat[oh]"),
+    ("dep.eventos", r"playtomic|smoothcomp|\bpadel\b|\bpista\b|inscripci|marat[oh]"),
     ("dep.cuotas", r"jiu jitsu|\bbjj\b|\bjudo\b|gimnas|\bgym\b|crossfit|climb|boulder|bulder|escalada|piscin|fitness"),
     ("sal.farmacia", r"farmaci|\bfarma\b|pharmac"),
     ("sal.medico", r"dentist|dental|clinica|fisio|hospital|optica|psicolog|sanitas|adeslas|quiron"),
-    ("cui.cosmetica", r"flaconi|sephora|druni|primor|eveandboy|notino|perfumer|rituals"),
+    ("cui.cosmetica", r"flaconi|sephora|\bclarel\b|druni|primor|eveandboy|notino|perfumer|rituals"),
     ("cui.peluqueria", r"peluquer|perruquer|barber"),
     ("veh.taller", r"rodi motor|norauto|\bmidas\b|euromaster|feu vert|\btaller|neumatic|pneumatic|autolavado|car wash"),
     ("veh.seguro", r"linea directa|mutua madril|\bmapfre\b|\bgenesis seg|\bverti\b|qualitas|pelayo|\ballianz\b|\baxa\b"),
     ("veh.parking", r"parking|aparcament|aparcamiento|\bindigo\b|\bsaba\b|autoroute|autopista|peaje|peatge|telpark|"
                     r"abertis|bip drive"),
-    ("veh.impuestos", r"\bitv\b|\bdgt\b|trafico|amende|\bmulta"),
+    ("veh.impuestos", r"\bitv\b|\bdgt\b|\btransit\b|trafico|amende|\bmulta"),
     ("tpt.taxi", r"\bgrab\b|\bbolt\b|\buber\b|cabify|freenow|\btaxi"),
     ("tpt.publico", r"transports metropolitans|\btmb\b|\batac\b|\bfgc\b|rodalies|\bemt\b|\bmetro\b|t mobilitat"),
     ("via.trayectos", r"ryanair|vueling|iberia|easyjet|wizz|\brumbo\b|edreams|skyscanner|12go|renfe|\bave\b|ouigo|"
-                      r"trenitalia|flixbus|blablacar|airlines|airways"),
-    ("via.alojamiento", r"agoda|booking|airbnb|hostel|\bhotel|trivago"),
+                      r"trenitalia|flixbus|blablacar|\biryo\b|\balsa\b|airlines|airways"),
+    ("via.alojamiento", r"agoda|booking|airbnb|\bhostal|hostel|\bhotel|trivago"),
     ("via.actividades", r"getyourguide|civitatis|\bdive\b|diving|snorkel|reserve africaine|\bzoo\b|\bmuse[ou]"),
     ("via.otros", r"1global|airalo|holafly|\bawn\b"),
     ("sus.software", r"\bclaude\b|anthropic|openai|chatgpt|google one|google ai|spotify|netflix|\bhbo\b|disney|icloud|"
                      r"apple com bill|youtube|microsoft|adobe|github|notion|amazon prime|prime video|dropbox"),
-    ("sus.telefono", r"movistar|vodafone|\borange\b|digi (spain|mobil)|\bdigi\b|yoigo|pepephone|simyo|lowi|masmovil"),
+    ("sus.telefono", r"movistar|vodafone|\borange\b|\bo2\b|digi (spain|mobil)|\bdigi\b|yoigo|pepephone|simyo|lowi|masmovil"),
     ("oci.digital", r"\bsteam\b|google play|playstation|\bxbox\b|nintendo|epic games|xtr3s|\bgame\b"),
     ("oci.salidas", r"\bglop\b|\bcine\b|cinema|cinesa|yelmo|ticketmaster|bowling|\bfever\b|entradas|discoteca|"
-                    r"dice fm|\bclub\b|teatr"),
+                    r"dice fm|\bclub\b|razzmatazz|teatr"),
     ("cpr.tecnologia", r"outlet pc|pccomponentes|mediamarkt|media markt|\bfnac\b|apple store|coolmod"),
-    ("cpr.ropa", r"uniqlo|\bzara\b|bershka|pull ?(and|&)? ?bear|\bmango\b|\bh ?m\b|primark|shein|springfield|"
+    ("cpr.ropa", r"uniqlo|\bzara\b|bershka|pull ?(and|&)? ?bear|\bmango\b|\bh ?m\b|\bc a\b|\bpepco\b|primark|shein|springfield|"
                  r"stradivarius|levis"),
     ("cpr.online", r"amazon|aliexpress|alipay|\bebay\b|\btemu\b|tiktok|wallapop|vinted|rakuten|miravia"),
-    ("cpr.hogar", r"\bbazar\b|\bikea\b|leroy|mr d i y|ferreteria|zara home|conforama|\bjysk\b"),
+    ("cpr.hogar", r"\bbazar\b|flying tiger|\bikea\b|leroy|mr d i y|ferreteria|zara home|conforama|\bjysk\b"),
     ("viv.suministros", r"endesa|iberdrola|naturgy|aigues|holaluz|octopus energy|totalenergies"),
     ("edu.universidad", r"universi|\bupc\b|\buab\b|\bub\b|\buoc\b|\buned\b"),
-    ("edu.cursos", r"udemy|coursera|domestika|casa del libro|llibreri|libreria"),
+    ("edu.cursos", r"udemy|coursera|domestika|casa del libro"),
     ("imp.tasas", r"organisme tributari|agencia tributaria|tributari[ao]|ajuntament|ayuntamiento|diputaci"),
     ("imp.banco", r"plan fee|plan termination|comision"),
     ("inv.fondos", r"myinvestor|indexa capital|finizens"),

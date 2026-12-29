@@ -14,21 +14,26 @@ Deja abierta la ventana negra mientras la uses. En Mac o Linux, ejecuta `./abrir
 
 ## Uso de cada mes
 
-1. En Revolut, descarga el extracto consolidado («Consolidated statement»): **en inglés**, en CSV o Excel y con todos los productos. Lo más cómodo es siempre del 1 de enero a hoy.
+1. En Revolut, descarga el extracto consolidado («Consolidated statement»): **en inglés**, en CSV o Excel y con todos los productos. Que empiece siempre antes de donde acaban tus datos: si te quedaste en el 28 de diciembre, pídelo desde el 1 de diciembre.
 2. Arrástralo a la aplicación. Lo repetido no se duplica y lo que ya clasificaste se conserva.
-3. Entra en **Por aclarar** y decide lo dudoso.
+3. Entra en **Clasificación** y decide lo dudoso.
+4. Cuando el mes esté completo, ve a **Informes** y guarda su cierre.
+
+Si el extracto normal de la cuenta («Account statement», en CSV o Excel) dice quién te envía cada Bizum, súbelo también: pone nombre a los que ya tienes y no añade movimientos.
 
 ## Qué hay en cada pantalla
 
 | Pantalla | Para qué sirve |
 | --- | --- |
-| Resumen | Patrimonio neto, reparto, ahorro y avisos |
+| Resumen | Patrimonio neto, reparto, ahorro y lo que tienes pendiente |
 | Estado financiero | Cuenta de resultados, balance y flujo de caja |
-| Gastos | Categorías, comercios, cuotas y revisión crítica |
+| Gastos | Por categoría, revisión crítica con cuotas, y viajes con su coste real |
 | Inversiones | A dónde va el dinero cada mes, sin rendimientos |
-| Planificación | Reparto del sueldo, fondo de gastos anuales, fondo de emergencia y presupuesto |
+| Planificación | Reparto del sueldo, fondos, presupuesto y previsión a 12 meses en la que puedes probar cambios |
 | Bienes y cuentas | Vehículos y su depreciación, cuentas de fuera de Revolut y deudas |
+| Informes | Cierre de cada mes frente a lo normal, y archivo de informes guardados con sus gráficas |
 | Movimientos | Buscar, corregir, dividir, etiquetar y vincular devoluciones |
+| Clasificación | Lo que falta por aclarar y el control de calidad |
 
 El botón **?** junto a cada título explica el concepto sin jerga.
 
@@ -44,9 +49,13 @@ Gana el primero que sepa la respuesta:
 
 Revolut no dice quién envía cada Bizum. Por eso los recibidos desde 100 € y los enviados desde 50 € se preguntan. Los importes se cambian en Ajustes.
 
+### Control de calidad
+
+En **Clasificación, Control de calidad** ves quién ha clasificado cada euro y el acierto de cada método, medido contra lo que tú has confirmado. Con Gemini conectado puedes pedir una segunda opinión a ciegas: los comercios en los que no está de acuerdo salen los primeros.
+
 ### Conectar Gemini (opcional)
 
-Crea una clave en [Google AI Studio](https://aistudio.google.com/apikey) y pégala en **Ajustes**. Solo se envía el nombre del comercio, el importe habitual, el mes y las veces que has comprado. Nunca nombres de personas, saldos ni tu IBAN.
+Crea una clave en [Google AI Studio](https://aistudio.google.com/apikey) y pégala en **Ajustes**. Solo se envía el nombre del comercio, el importe habitual, el mes y las veces que has comprado y, como ejemplo, algunos comercios que ya has clasificado con su categoría. Nunca nombres de personas, saldos ni tu IBAN.
 
 ## Cómo se calculan algunas cosas
 
@@ -54,12 +63,23 @@ Crea una clave en [Google AI Studio](https://aistudio.google.com/apikey) y péga
 - **Valor de las inversiones.** Es exacto en la fecha de cada extracto. Entre dos extractos se estima, repartiendo la ganancia o la pérdida según el dinero invertido cada día.
 - **Vehículos.** Pierden cada año un porcentaje de lo que valen en ese momento. El 17 % inicial es la media de la tabla de Hacienda para vehículos usados ([BOE-A-2013-13728](https://www.boe.es/buscar/doc.php?id=BOE-A-2013-13728), anexo IV). Si anotas su valor real, manda ese.
 - **Devoluciones.** Un Bizum que te devuelve un gasto resta de ese gasto. No es un ingreso.
+- **Dinero que te envías a ti mismo.** Sigue siendo tuyo: cuenta en tu patrimonio aunque no se sepa a qué cuenta ha ido, y se pregunta.
+- **Lo normal.** La media de los meses anteriores completos, hasta seis.
+- **Previsión.** Aplica cada mes tu sueldo y tu gasto medio de los últimos 12 meses, y cada pago anual en su fecha. Las inversiones se quedan en su valor de hoy más lo que aportes: no se supone ninguna ganancia.
+- **Viajes.** Se detectan por varios días seguidos con gastos propios de estar fuera. Nada se marca hasta que lo confirmas.
 
 ## Tus datos
 
-Todo está en la carpeta `datos/`: la base de datos y una copia de cada extracto. Git la ignora, así que nunca se sube a GitHub, y también ignora cualquier `.csv` o `.xlsx`. La clave de Gemini se guarda ahí mismo sin cifrar.
+Todo está en la carpeta `datos/`: la base de datos, tus informes y una copia de cada extracto. Git la ignora, así que nunca se sube a GitHub, y también ignora cualquier `.csv` o `.xlsx`. La clave de Gemini se guarda ahí mismo sin cifrar.
 
-Haz copias desde **Ajustes, Copia de seguridad**. Si actualizas descargando otro ZIP, copia tu carpeta `datos/` a la carpeta nueva.
+La copia de seguridad se hace sola unos segundos después de cada cambio en `Yo SA - copias`, dentro de tu carpeta de usuario. No va a Documentos porque Windows suele subirla a OneDrive. En **Ajustes, Datos y copias** puedes cambiar la carpeta y volver a una copia anterior. Se guardan las 30 últimas y una de cada mes.
+
+### Actualizar
+
+Cierra la ventana negra. Después:
+
+- **Con Git:** `git pull`.
+- **Con ZIP:** descomprime la versión nueva y copia dentro tu carpeta `datos/`. Desde la 1.1 no hace falta: al abrirla te ofrece recuperar la última copia.
 
 ## Desarrollo
 
@@ -74,6 +94,9 @@ python -m unittest
 | `yosa/extracto.py` | Lee el CSV o Excel de Revolut |
 | `yosa/importar.py` | Lo guarda sin duplicar |
 | `yosa/clasificar.py`, `yosa/gemini.py` | Asignan categorías |
+| `yosa/calidad.py` | Mide el acierto de cada método |
 | `yosa/finanzas.py` | Motor contable |
+| `yosa/cierre.py`, `yosa/prevision.py`, `yosa/viajes.py` | Análisis que se apoyan en el motor |
+| `yosa/informes.py`, `yosa/copias.py` | Informes guardados y copias de seguridad |
 | `yosa/servidor.py` | Servidor local |
 | `web/` | Interfaz |

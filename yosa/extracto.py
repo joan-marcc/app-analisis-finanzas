@@ -367,6 +367,67 @@ def leer(datos, nombre_archivo=""):
     return ext
 
 
+# ------------------------------------------- extracto normal de la cuenta
+
+# Cabeceras del «Account statement», en inglés y en español
+_NORMAL = {
+    "tipo": ("type", "tipo"), "producto": ("product", "producto"),
+    "fecha": ("completed date", "fecha de finalizacion", "fecha finalizacion", "date completed"),
+    "inicio": ("started date", "fecha de inicio", "fecha inicio"),
+    "descripcion": ("description", "descripcion"), "importe": ("amount", "importe", "cantidad"),
+    "comision": ("fee", "comision", "tarifa"), "divisa": ("currency", "divisa", "moneda"),
+    "estado": ("state", "estado"), "saldo": ("balance", "saldo"),
+}
+
+
+def _cabecera_normal(fila):
+    """{campo: columna} si la fila es la cabecera del extracto normal; None si no."""
+    columnas = {normalizar(c): i for i, c in enumerate(fila)}
+    pos = {k: next((columnas[n] for n in nombres if n in columnas), None) for k, nombres in _NORMAL.items()}
+    pos["fecha"] = pos["inicio"] if pos["fecha"] is None else pos["fecha"]
+    return pos if all(pos[k] is not None for k in ("fecha", "descripcion", "importe", "saldo", "divisa")) else None
+
+
+def es_extracto_normal(datos):
+    try:
+        return any(_cabecera_normal(f) for f in _filas(datos)[:5])
+    except (ExtractoNoValido, csv.Error, ElementTree.ParseError):
+        return False
+
+
+def _decimal(celda):
+    """'-12.50', '1,234.56', '-12,50' o '1.234,56' -> céntimos."""
+    c = re.sub(r"[^\d.,\-]", "", celda.replace("\u2212", "-"))
+    if "," in c and c.rfind(",") > c.rfind("."):
+        c = c.replace(".", "").replace(",", ".")
+    c = c.replace(",", "")
+    try:
+        return round(float(c) * 100)
+    except ValueError:
+        return 0
+
+
+def leer_normal(datos):
+    """Movimientos en euros del «Account statement», por fecha. El importe incluye la comisión."""
+    filas = _filas(datos)
+    n = next(i for i, f in enumerate(filas[:5]) if _cabecera_normal(f))
+    pos, salida = _cabecera_normal(filas[n]), []
+    for f in filas[n + 1:]:
+        f = f + [""] * (len(filas[n]) - len(f))
+        dia = fecha(f[pos["fecha"]]) or (fecha(f[pos["inicio"]]) if pos["inicio"] is not None else None)
+        if not dia or f[pos["divisa"]].strip() != "EUR":
+            continue
+        # Los pagos cancelados o devueltos antes de cobrarse no tienen saldo
+        if not f[pos["saldo"]].strip():
+            continue
+        comision = _decimal(f[pos["comision"]]) if pos["comision"] is not None else 0
+        salida.append(Movimiento(dia, f[pos["descripcion"]].strip(), f[pos["tipo"]] if pos["tipo"] is not None else "",
+                                 _decimal(f[pos["importe"]]) - comision, _decimal(f[pos["saldo"]]), comision))
+    if not salida:
+        raise ExtractoNoValido("Este extracto no tiene movimientos en euros.")
+    return sorted(salida, key=lambda m: m.fecha)
+
+
 def _periodo(ext, nombre):
     m = re.search(r"(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})", nombre)
     if m:

@@ -7,15 +7,15 @@ import threading
 import urllib.request
 import webbrowser
 
-from . import VERSION, bd, servidor
+from . import VERSION, bd, copias, servidor
 
 
 def ya_abierta(url):
     try:
         with urllib.request.urlopen(url + "/api/estado", timeout=2) as r:
-            return "version" in json.load(r)
+            return json.load(r).get("version", "")
     except Exception:
-        return False
+        return ""
 
 
 def main():
@@ -29,7 +29,10 @@ def main():
         if hasattr(flujo, "reconfigure"):
             flujo.reconfigure(encoding="utf-8", errors="replace")
     url = f"http://127.0.0.1:{a.puerto}"
-    if ya_abierta(url):
+    abierta = ya_abierta(url)
+    if abierta and abierta != VERSION:
+        sys.exit(f"\n  Tienes abierta otra versión de Yo, S.A. ({abierta}). Cierra su ventana negra y vuelve a abrir esta.\n")
+    if abierta:
         print("Yo, S.A. ya estaba abierta. Te llevo a ella.")
         webbrowser.open(url)
         return
@@ -38,7 +41,7 @@ def main():
     except OSError:
         srv = servidor.crear(0)     # puerto ocupado por otro programa: se usa uno libre
         url = f"http://127.0.0.1:{srv.server_address[1]}"
-    print(f"\n  Yo, S.A. {VERSION}\n\n  Abierta en   {url}\n  Tus datos    {bd.CARPETA}\n\n"
+    print(f"\n  Yo, S.A. {VERSION}\n\n  Abierta en   {url}\n  Tus datos    {bd.CARPETA}\n  Copias       {copias.carpeta(srv.vigilante.con)}\n\n"
           "  Deja esta ventana abierta mientras la uses. Para cerrarla: Ctrl+C.\n", flush=True)
     if not a.sin_navegador:
         threading.Timer(0.6, webbrowser.open, [url]).start()
@@ -46,6 +49,8 @@ def main():
         srv.serve_forever()
     except KeyboardInterrupt:
         print("  Hasta luego.")
+    finally:
+        srv.vigilante.cerrar()
 
 
 if __name__ == "__main__":

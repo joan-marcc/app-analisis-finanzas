@@ -1,11 +1,13 @@
 // Piezas que comparten varias pantallas.
-import { h, eur, fechaCorta, pct } from '../util.js';
+import { h, eur, fechaCorta, mesLargo, pct } from '../util.js';
+import { leyenda, mini, tramo } from '../graficos.js';
 
 export const GRUPOS = [
   ['inversiones', 'Inversiones', 'var(--s1)'], ['vehiculos', 'Vehículos', 'var(--s2)'],
   ['efectivo', 'Cuenta corriente', 'var(--s3)'], ['reservas', 'Fondos de reserva', 'var(--s4)', true],
   ['otros', 'Otros bienes', 'var(--s5)'],
 ];
+export const COLORES = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--apagado)'];
 /** Suma las partidas del balance por grupo, en el orden y color fijos de cada uno. */
 export function porGrupo(balance) {
   return GRUPOS.map(([id, nombre, color, oscuro]) => ({
@@ -16,10 +18,18 @@ export function porGrupo(balance) {
 export function cifras(...celdas) {
   return h('dl.cifras', {}, celdas.map(([nombre, valor, nota]) => h('div', {}, h('dt', {}, nombre), h('dd', {}, valor), nota && h('dd', { estilo: { fontSize: 'inherit', fontWeight: 400, letterSpacing: 0, whiteSpace: 'normal' } }, h('small', {}, nota)))));
 }
-/** Lista de observaciones críticas, con enlace a los movimientos que las explican. */
-export function observaciones(lista, periodo) {
+/** Reparte colores a una lista de partes: las cinco primeras, el resto se junta en «Otros». */
+export function colorear(partes) {
+  const cinco = partes.slice(0, 5).map((p, i) => ({ ...p, color: COLORES[i], oscuro: i === 3 }));
+  const resto = partes.slice(5).reduce((t, p) => t + p.valor, 0);
+  return resto > 0 ? [...cinco, { nombre: 'Otros', valor: resto, color: COLORES[5], oscuro: true }] : cinco;
+}
+/** Lista de observaciones críticas: cada una con su prueba en gráfica y enlace a los movimientos. */
+export function observaciones(lista, periodo, meses = []) {
   return h('ul.obs', {}, lista.map((o) => h('li', {}, h('h3', {}, o.titulo),
-    o.filtro ? h('a.peq', { href: enlaceMov(o.filtro, periodo) }, 'Ver movimientos') : h('span'), h('p', {}, o.texto))));
+    o.filtro ? h('a.peq', { href: enlaceMov(o.filtro, periodo) }, 'Ver movimientos') : h('span'), h('p', {}, o.texto),
+    o.serie && meses.length > 1 && mini(o.serie, meses.map(mesLargo)),
+    o.partes?.length > 1 && [tramo(colorear(o.partes), o.titulo), leyenda(colorear(o.partes))])));
 }
 export const enlaceMov = (filtro, periodo) => `#/movimientos?${new URLSearchParams({ ...filtro, desde: periodo.desde, hasta: periodo.hasta })}`;
 

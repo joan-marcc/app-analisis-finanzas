@@ -8,6 +8,7 @@ import gastos from './vistas/gastos.js';
 import inversiones from './vistas/inversiones.js';
 import plan from './vistas/plan.js';
 import patrimonio from './vistas/patrimonio.js';
+import informes from './vistas/informes.js';
 import movimientos from './vistas/movimientos.js';
 import ajustes from './vistas/ajustes.js';
 import bienvenida from './vistas/bienvenida.js';
@@ -15,7 +16,8 @@ import bienvenida from './vistas/bienvenida.js';
 const VISTAS = {
   resumen: ['Resumen', resumen], estado: ['Estado financiero', estado], gastos: ['Gastos', gastos],
   inversiones: ['Inversiones', inversiones], plan: ['Planificación', plan], patrimonio: ['Bienes y cuentas', patrimonio],
-  movimientos: ['Movimientos', movimientos], aclarar: ['Por aclarar', aclarar], ajustes: ['Ajustes', ajustes],
+  informes: ['Informes', informes],
+  movimientos: ['Movimientos', movimientos], aclarar: ['Clasificación', aclarar], ajustes: ['Ajustes', ajustes],
 };
 const principal = document.getElementById('principal');
 const guardado = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch { return null; } };
@@ -67,7 +69,7 @@ function lateral(activa) {
     h('div.marca', {}, E.ajustes.nombre || 'Yo, S.A.'),
     h('div.ejercicio', {}, E.vacio ? 'Tus cuentas, como una empresa' : `Datos hasta el ${+E.fin.slice(8)} de ${MESES[+E.fin.slice(5, 7) - 1]}`),
     ...(E.vacio ? [enlace('ajustes')] : [
-      ...['resumen', 'estado', 'gastos', 'inversiones', 'plan', 'patrimonio'].map(enlace), h('hr'),
+      ...['resumen', 'estado', 'gastos', 'inversiones', 'plan', 'patrimonio', 'informes'].map(enlace), h('hr'),
       ...['movimientos', 'aclarar', 'ajustes'].map(enlace)]),
     h('div.fin', {}, h('button.boton', { type: 'button', onclick: elegir }, 'Subir extracto')));
 }
@@ -114,19 +116,28 @@ async function importar(archivos) {
     if (!r) continue;
     if (r.clase === 'config') avisar('Configuración cargada.');
     else if (r.clase === 'copia') avisar('Copia de seguridad restaurada.');
+    else if (r.clase === 'detalle') detalle(r);
     else extracto = r;
   }
   if (extracto) {
+    let g = null;
     if (E.ajustes.tiene_gemini) {
       avisar('Preguntando a Gemini por los comercios nuevos…');
-      await intentar(() => enviar('gemini'));
+      g = await intentar(() => enviar('gemini'));
     }
     const n = (await pedir('estado')).revisar;
     avisar(`${plural(extracto.nuevos, 'movimiento nuevo', 'movimientos nuevos')} de ${extracto.movimientos}. ${n ? `Quedan ${n} por aclarar.` : 'Todo clasificado.'}`,
       n ? { accion: 'Aclarar', alPulsar: () => { location.hash = '#/aclarar'; } } : {});
+    if (g?.resueltos) avisar(`Gemini ha clasificado ${plural(g.resueltos, 'comercio', 'comercios')}. Conviene comprobarlo.`, { accion: 'Comprobar', alPulsar: () => { location.hash = '#/aclarar/calidad'; } });
     extracto.avisos.forEach((t) => avisar(t, { mal: true }));
     if (location.hash.startsWith('#/resumen')) pintar(); else location.hash = '#/resumen';
   } else pintar();
+}
+
+/** Resultado de subir el extracto normal de la cuenta, que solo completa datos. */
+function detalle(r) {
+  if (r.identificados) avisar(`He puesto nombre a ${r.identificados} de ${plural(r.bizum, 'entrada sin remitente', 'entradas sin remitente')}.`, { accion: 'Aclarar', alPulsar: () => { location.hash = '#/aclarar'; } });
+  else avisar(`Este extracto coincide con ${plural(r.coinciden, 'movimiento', 'movimientos')}, pero tampoco dice quién te envía los Bizum.`, { mal: true });
 }
 
 const telon = document.getElementById('soltar');

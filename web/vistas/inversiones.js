@@ -1,20 +1,22 @@
-import { h, pedir, eur, eur0, pct, mesEje, mesLargo, titulo, tabla, td, tdr, dinero, fecha } from '../util.js';
-import { columnas } from '../graficos.js';
+import { h, pedir, eur, eur0, mesEje, mesLargo, titulo, tabla, td, tdr, dinero, fecha } from '../util.js';
+import { barras, columnas, reparto } from '../graficos.js';
 import { cifras, concentrado } from './comun.js';
 
 const COLOR = { 'inv.acciones': 'var(--s1)', 'inv.cripto': 'var(--s2)', 'inv.fondos': 'var(--s3)', 'inv.otros': 'var(--s4)' };
 const color = (id) => COLOR[id] || 'var(--s5)';
 
 export default async function inversiones({ periodo, cabecera, titulo: nombre }) {
-  const d = await pedir('inversiones', periodo);
+  return [cabecera(nombre, { conPeriodo: true }), cuerpo(await pedir('inversiones', periodo))];
+}
+
+export function cuerpo(d) {
   const aportado = d.destinos.reduce((t, x) => t + x.aportado, 0), retirado = d.destinos.reduce((t, x) => t + x.retirado, 0);
   const neto = aportado - retirado, valor = d.valor.reduce((t, p) => t + Math.max(0, p.valor), 0);
   const series = d.destinos.map((x) => ({ nombre: x.nombre, color: color(x.id), valores: x.entra.map((v, i) => v - x.sale[i]) }));
   const conMov = d.meses.map((m, i) => i).filter((i) => d.destinos.some((x) => x.entra[i] || x.sale[i]));
 
-  return [
-    cabecera(nombre, { conPeriodo: true }),
-    h('div.pila', {},
+  const partes = d.valor.filter((p) => p.valor > 0).map((p) => ({ nombre: p.nombre, valor: p.valor, color: color({ acciones: 'inv.acciones', cripto: 'inv.cripto' }[p.id] || p.id.replace('aporte:', '')) }));
+  return h('div.pila', {},
       cifras(
         ['Has puesto', eur0(aportado), 'comprando acciones, cripto o fondos'],
         ['Has sacado', eur0(retirado), 'vendiendo'],
@@ -28,11 +30,11 @@ export default async function inversiones({ periodo, cabecera, titulo: nombre })
             h('tr.total', {}, td('Total'), d.destinos.map((x) => tdr(dinero(x.aportado - x.retirado))), tdr(dinero(neto)))]))],
       h('div.dos', {},
         h('section', {}, titulo('Qué has comprado y vendido', 'Importes de compra y de venta según Revolut. No es tu ganancia: solo dónde has metido el dinero.'),
-          d.activos.length ? tabla(['Activo', { der: 'Comprado' }, { der: 'Vendido' }], d.activos.map((a) => h('tr', {}, td(a.simbolo, ' ', h('span.suave.peq', {}, a.producto === 'cripto' ? 'cripto' : 'acción')), tdr(eur(a.comprado)), tdr(a.vendido ? eur(a.vendido) : h('span.suave', {}, '–')))))
+          d.activos.length ? [barras(d.activos.filter((a) => a.comprado > 0).map((a) => ({ nombre: `${a.simbolo} (${a.producto === 'cripto' ? 'cripto' : 'acción'})`, valor: a.comprado, color: color(`inv.${a.producto}`), nota: a.vendido ? `y vendido ${eur(a.vendido)}` : null })), { valor: 'Comprado', etiqueta: 'Compras por activo' }),
+            d.activos.some((a) => !a.comprado && a.vendido) && h('p.suave.peq', { estilo: { marginTop: '10px' } }, `Solo has vendido: ${d.activos.filter((a) => !a.comprado && a.vendido).map((a) => `${a.simbolo} (${eur(a.vendido)})`).join(', ')}.`)]
             : h('p.vacio', {}, 'Sin operaciones en este periodo.'),
           d.dividendos > 0 && h('p.suave.peq', { estilo: { marginTop: '10px' } }, `Además has cobrado ${eur(d.dividendos)} en dividendos, que se quedan en la cuenta de inversión.`)),
         h('section', {}, titulo('Dónde está ahora', 'Valor que informa Revolut en tu último extracto. Las cuentas de fuera, como MyInvestor, se añaden en Bienes y cuentas.'),
-          tabla(['Cuenta', { der: 'Valor' }, { der: 'Parte' }], d.valor.map((p) => h('tr', {}, td(p.nombre), tdr(eur(p.valor)), tdr(valor ? pct(p.valor / valor) : '–')))),
-          d.concentracion?.parte > 0.5 && concentrado(d.concentracion)))),
-  ];
+          partes.length ? reparto(partes, 'Reparto de tus inversiones') : h('p.vacio', {}, 'No tienes dinero invertido en esta fecha.'),
+          d.concentracion?.parte > 0.5 && concentrado(d.concentracion))));
 }

@@ -43,10 +43,19 @@ CREATE TABLE IF NOT EXISTS bienes (
 CREATE TABLE IF NOT EXISTS valoraciones (
   id INTEGER PRIMARY KEY, bien INTEGER, fecha TEXT, valor INTEGER);
 CREATE TABLE IF NOT EXISTS presupuestos (cat TEXT PRIMARY KEY, limite INTEGER);
+CREATE TABLE IF NOT EXISTS opiniones (
+  clave TEXT PRIMARY KEY, cat TEXT, confianza REAL, motivo TEXT, modelo TEXT,
+  creado TEXT DEFAULT (datetime('now','localtime')));
+CREATE TABLE IF NOT EXISTS informes (
+  periodo TEXT PRIMARY KEY, titulo TEXT, archivo TEXT, hasta TEXT, cifras TEXT,
+  guardado TEXT DEFAULT (datetime('now','localtime')));
 """
 
+# Columnas añadidas después de la versión 1.0: se crean al abrir una base de datos antigua
+COLUMNAS = [("movimientos", "detalle", "TEXT"), ("reglas", "sentido", "INTEGER")]
+
 TABLAS = ("ajustes", "extractos", "cuentas", "saldos", "movimientos", "operaciones", "reglas",
-          "categorias", "compromisos", "bienes", "valoraciones", "presupuestos")
+          "categorias", "compromisos", "bienes", "valoraciones", "presupuestos", "opiniones", "informes")
 
 AJUSTES = {
     "nombre": "Yo, S.A.",
@@ -60,7 +69,15 @@ AJUSTES = {
     "umbral_persona": 5000,        # Bizum enviado desde este importe -> preguntar
     "gemini_clave": "",
     "gemini_modelo": "gemini-flash-lite-latest",
+    "previstos": {},               # supuestos que has cambiado en Previsión
+    "viajes_ignorados": [],
+    "carpeta_copias": "",          # vacío = la carpeta por defecto (copias.py)
+    "version": "",                 # última versión que ha abierto estos datos
 }
+
+
+# Ajustes de este ordenador: ni salen en la copia ni los cambia una restauración
+LOCALES = ("gemini_clave", "carpeta_copias")
 
 
 def abrir(ruta=None):
@@ -70,6 +87,9 @@ def abrir(ruta=None):
     con = sqlite3.connect(ruta, check_same_thread=False)
     con.row_factory = sqlite3.Row
     con.executescript(ESQUEMA)
+    for tabla, columna, tipo in COLUMNAS:
+        if columna not in {r["name"] for r in con.execute(f"PRAGMA table_info({tabla})")}:
+            con.execute(f"ALTER TABLE {tabla} ADD COLUMN {columna} {tipo}")
     if not con.execute("SELECT 1 FROM categorias LIMIT 1").fetchone():
         con.executemany("INSERT INTO categorias VALUES (?,?,?,?,?,?)",
                         [(*c, i) for i, c in enumerate(CATEGORIAS)])
@@ -91,14 +111,14 @@ def guardar_ajuste(con, clave, valor):
 def exportar(con):
     """Copia de seguridad completa. La clave de Gemini se deja fuera a propósito."""
     datos = {t: [dict(r) for r in con.execute(f"SELECT * FROM {t}")] for t in TABLAS}
-    datos["ajustes"] = [r for r in datos["ajustes"] if r["clave"] != "gemini_clave"]
+    datos["ajustes"] = [r for r in datos["ajustes"] if r["clave"] not in LOCALES]
     return {"formato": "yosa-copia", "version": 1, "tablas": datos}
 
 
 def restaurar(con, copia):
     if copia.get("formato") != "yosa-copia" or not isinstance(copia.get("tablas"), dict):
         raise ValueError("El archivo no es una copia de seguridad de Yo, S.A.")
-    clave = ajustes(con)["gemini_clave"]
+    aqui = ajustes(con)
     for tabla in TABLAS:
         validas = {r["name"] for r in con.execute(f"PRAGMA table_info({tabla})")}
         con.execute(f"DELETE FROM {tabla}")
@@ -106,5 +126,6 @@ def restaurar(con, copia):
             cols = [c for c in fila if c in validas]
             con.execute(f"INSERT INTO {tabla} ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                         [fila[c] for c in cols])
-    if clave:
-        guardar_ajuste(con, "gemini_clave", clave)
+    for k in LOCALES:
+        if aqui[k]:
+            guardar_ajuste(con, k, aqui[k])

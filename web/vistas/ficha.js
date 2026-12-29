@@ -18,7 +18,8 @@ export async function abrirFicha(E, id, recargar) {
   dialogo({ titulo: m.nombre, panel: true }, (cerrar) => {
     const cat = selectorCategoria(E, m.cat, { vacio: pendiente(m.cat) ? 'Elige una categoría' : null });
     const puedeSiempre = !d.generica;
-    const siempre = h('input', { type: 'checkbox', marcado: puedeSiempre && d.iguales > 1 && !m.clave.startsWith('bizum ') });
+    // Un comercio se recuerda aunque solo hayas comprado una vez; con personas, solo si lo marcas
+    const siempre = h('input', { type: 'checkbox', marcado: puedeSiempre && d.comercio });
     const nota = h('textarea', { rows: 2, valor: m.nota || '' });
     const lista = h('datalist', { id: 'etiquetas' }, E.etiquetas.map((t) => h('option', { value: t })));
     const etiqueta = h('input', { list: 'etiquetas', valor: m.etiqueta || '', placeholder: 'Viaje a Roma' });
@@ -30,11 +31,12 @@ export async function abrirFicha(E, id, recargar) {
       if (partes) hijos.push(dividir());
       else {
         hijos.push(campo('Categoría', cat));
-        if (puedeSiempre && d.iguales > 1 && !enlace) hijos.push(h('label.marca-c', {}, siempre, h('span', {}, `Aplicar siempre a «${m.nombre}» (${plural(d.iguales, 'movimiento', 'movimientos')} y los que vengan)`)));
+        if (puedeSiempre && !enlace) hijos.push(h('label.marca-c', {}, siempre, h('span', {}, `Recordarlo para «${m.nombre}» (${d.iguales > 1 ? `${plural(d.iguales, 'movimiento', 'movimientos')} y los que vengan` : 'también en las próximas compras'})`)));
         if (m.importe > 0 && d.candidatos.length) hijos.push(devolucion());
       }
       zona.replaceChildren(...hijos);
     };
+    siempre.addEventListener('change', () => { siempre.dataset.tocado = '1'; });
     cat.addEventListener('change', () => { if (enlace) { enlace = null; pintar(); } });
 
     const devolucion = () => h('div.campo', {}, h('span', {}, '¿Te devuelven un gasto?'), h('small', {}, 'Elige cuál. El importe se restará de ese gasto en vez de contar como ingreso.'),
@@ -68,13 +70,13 @@ export async function abrirFicha(E, id, recargar) {
         if (partes.some((p) => !p.cat)) return avisar('Elige la categoría de cada parte.', { mal: true });
         datos.partes = partes;
       } else if (enlace && enlace !== m.enlace) datos.enlace = enlace;
-      else if (!enlace && cat.value && (cat.value !== m.cat || m.enlace || m.partes || m.revisar)) Object.assign(datos, { cat: cat.value, siempre: puedeSiempre && d.iguales > 1 && siempre.checked });
+      else if (!enlace && cat.value && (cat.value !== m.cat || m.enlace || m.partes || m.revisar || (siempre.checked && siempre.dataset.tocado))) Object.assign(datos, { cat: cat.value, siempre: puedeSiempre && siempre.checked });
       if (await cambiar(datos, 'Guardado.', recargar)) cerrar();
     };
     const v = Math.abs(m.importe), ing = d.ingreso_mensual;
     const devuelto = d.reembolsos.reduce((t, r) => t + r.importe, 0);
     return [
-      h('div', {}, h('p.grande', { estilo: { fontSize: '40px' } }, apunte(m.importe)), h('p.suave', {}, `${fecha(m.fecha)}. En el extracto: «${m.descripcion}»`)),
+      h('div', {}, h('p.grande', { estilo: { fontSize: '40px' } }, apunte(m.importe)), h('p.suave', {}, `${fecha(m.fecha)}. En el extracto: «${m.detalle || m.descripcion}»`)),
       m.importe < 0 && ing > 0 && v >= 1000 && !['tsp', 'inv'].includes(m.cat.split('.')[0]) && h('div.nota-c', {},
         m.meses ? [`Repartido son `, h('strong', {}, `${eur(v / m.meses)} al mes`), `, el ${pct(v / m.meses / ing, 1)} de tu sueldo. Pagado de golpe es el ${pct(v / ing)} de un mes.`]
           : [`Es el `, h('strong', {}, `${pct(v / ing, 1)} de un sueldo mensual`), '. ', h('button.enlace', { type: 'button', onclick: () => { cerrar(); editarPago(E, { nombre: m.nombre, importe: v, meses: 12, cat: pendiente(m.cat) ? 'otr.varios' : m.cat, clave: d.generica ? null : m.clave }, recargar); } }, 'Se repite cada año')]),

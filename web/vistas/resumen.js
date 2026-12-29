@@ -1,6 +1,19 @@
-import { h, pedir, eur, eur0, pct, signo, dinero, fecha, mesCorto, mesEje, mesLargo, titulo, conAyuda, num } from '../util.js';
-import { columnas, linea, tramo } from '../graficos.js';
+import { h, pedir, eur, eur0, pct, signo, dinero, fecha, mesCorto, mesEje, mesLargo, titulo, conAyuda, num, plural } from '../util.js';
+import { barras, columnas, linea, tramo } from '../graficos.js';
 import { cifras, concentrado, enlaceMov, observaciones, pago, porGrupo, provisional } from './comun.js';
+
+/** Lo que queda por hacer para poder fiarse de las cifras. */
+function tareas(E, r) {
+  const t = r.tareas, lista = [];
+  const poner = (texto, detalle, accion, ruta) => lista.push(h('li', {}, h('span', {}, h('strong', {}, texto), detalle && h('span.suave', {}, ` ${detalle}`)), h('a', { href: ruta }, accion)));
+  if (E.revisar) poner(plural(E.revisar, 'movimiento por aclarar', 'movimientos por aclarar'), 'Bizum, efectivo y comercios que no conozco.', 'Aclarar', '#/aclarar');
+  if (t.viajes.length) poner(`${plural(t.viajes.length, 'viaje detectado', 'viajes detectados')}: ${t.viajes.join(', ')}`, t.viajes.length > 1 ? 'Confírmalos para ver su coste real.' : 'Confírmalo para ver su coste real.', 'Ver', '#/gastos/viajes');
+  if (t.desacuerdos) poner(plural(t.desacuerdos, 'comercio en duda', 'comercios en duda'), 'Gemini no está de acuerdo con su categoría.', 'Revisar', '#/aclarar/calidad');
+  else if (t.calidad.por_confirmar) poner(plural(t.calidad.por_confirmar, 'comercio clasificado solo', 'comercios clasificados solos'), 'Nadie ha comprobado aún su categoría.', 'Revisar', '#/aclarar/calidad');
+  if (E.sin_cerrar.length) poner(plural(E.sin_cerrar.length, 'mes terminado sin informe', 'meses terminados sin informe'), E.sin_cerrar.length === 1 ? mesLargo(E.sin_cerrar[0]) : null, 'Cerrar', '#/informes/guardados');
+  if (E.copia.error) poner('La copia de seguridad ha fallado.', E.copia.error, 'Arreglar', '#/ajustes/datos');
+  return lista.length ? h('section', {}, titulo('Lo que tienes pendiente'), h('ul.tareas', {}, lista)) : null;
+}
 
 export default async function resumen({ E, periodo, cabecera, titulo: nombre }) {
   const r = await pedir('resumen', periodo);
@@ -41,14 +54,12 @@ export default async function resumen({ E, periodo, cabecera, titulo: nombre }) 
           etiquetas: mesEje(r.meses), titulos: r.meses.map(mesLargo),
           series: [{ nombre: 'Ingresos', color: 'var(--s1)', valores: r.ingresos_mes }, { nombre: 'Gastos', color: 'var(--s2)', valores: r.gastos_mes }] })),
         h('section', {}, titulo('En qué se va el dinero', null, h('a.peq', { href: '#/gastos' }, 'Analizar gastos')),
-          h('div.rank', {}, r.categorias.filter((c) => c.total > 0).map((c) => h('div.fila', {},
-            h('a', { href: enlaceMov({ cat: c.id }, periodo), estilo: { color: 'inherit', textDecoration: 'none' } }, c.nombre),
-            h('span.n', {}, eur(c.total), ' ', h('span.suave', {}, pct(c.total / r.total_gastos))),
-            h('div.barra', { estilo: { width: `${100 * c.total / r.categorias[0].total}%` } })))))),
+          barras(r.categorias.filter((c) => c.total > 0).map((c) => ({ nombre: c.nombre, valor: c.total, nota: pct(c.total / r.total_gastos), enlace: enlaceMov({ cat: c.id }, periodo) })), { valor: 'Gasto', etiqueta: 'Gasto por categoría' }))),
+      tareas(E, r),
       h('div.dos', {},
-        h('section', {}, titulo('Para ser crítico', null, h('a.peq', { href: '#/gastos' }, 'Ver todo')),
-          r.revision.length ? observaciones(r.revision, periodo) : h('p.vacio', {}, 'Nada que señalar en este periodo.')),
-        h('section', {}, titulo('Próximos pagos anuales', null, h('a.peq', { href: '#/plan' }, 'Planificar')),
+        h('section', {}, titulo('Para ser crítico', null, h('a.peq', { href: '#/gastos/critica' }, 'Ver todo')),
+          r.revision.length ? observaciones(r.revision, periodo, r.meses) : h('p.vacio', {}, 'Nada que señalar en este periodo.')),
+        h('section', {}, titulo('Próximos pagos anuales', null, h('a.peq', { href: '#/plan/fondos' }, 'Planificar')),
           r.proximos.length ? [h('table', {}, h('tbody', {}, r.proximos.map((c) => h('tr', {}, h('td', {}, c.nombre), h('td.suave', {}, pago(c)), h('td.der', {}, eur(c.importe)))))),
             h('p', { estilo: { marginTop: '12px' } }, 'Aparta ', h('strong', {}, eur(r.cuota)), ' al mes y ninguno te pillará por sorpresa.')]
             : h('p.vacio', {}, 'Añade tus pagos anuales, como el seguro de la moto, y te diré cuánto apartar cada mes.')))),

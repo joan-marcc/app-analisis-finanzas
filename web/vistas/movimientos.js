@@ -27,10 +27,12 @@ export default async function movimientos({ E, q, periodo, cabecera, titulo, rec
   const barra = h('div.barra-sel', { hidden: true });
   const catVarios = selectorCategoria(E, '', { vacio: 'Cambiar categoría a…', 'aria-label': 'Nueva categoría' });
   const etiqueta = h('input', { placeholder: 'Etiqueta, p. ej. Tailandia', 'aria-label': 'Etiqueta' });
-  const cuantos = h('strong');
-  barra.append(cuantos, catVarios, etiqueta, h('button.boton.pri', { type: 'button', onclick: async () => {
+  const cuantos = h('strong'), siempre = h('input', { type: 'checkbox' });
+  const recordar = h('label.marca-c', { hidden: true }, siempre, 'Recordarlo para esos comercios');
+  catVarios.addEventListener('change', () => { recordar.hidden = !catVarios.value; });
+  barra.append(cuantos, catVarios, recordar, etiqueta, h('button.boton.pri', { type: 'button', onclick: async () => {
     const datos = { ids: [...elegidos] };
-    if (catVarios.value) datos.cat = catVarios.value;
+    if (catVarios.value) Object.assign(datos, { cat: catVarios.value, siempre: siempre.checked });
     if (etiqueta.value.trim()) datos.etiqueta = etiqueta.value;
     if (!datos.cat && !datos.etiqueta) return avisar('Elige una categoría o escribe una etiqueta.', { mal: true });
     await cambiar(datos, `${plural(elegidos.size, 'movimiento cambiado', 'movimientos cambiados')}.`, recargar);

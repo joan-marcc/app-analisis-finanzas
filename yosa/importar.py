@@ -3,6 +3,9 @@
 Regla: el extracto más reciente manda en el periodo que cubre. Puedes subir
 siempre «de enero a hoy» o mes a mes, con solapes: tus categorías, notas y
 etiquetas se conservan.
+
+El extracto normal de la cuenta («Account statement») no añade movimientos: solo
+completa los que ya hay con lo que el consolidado calla, como quién envía un Bizum.
 """
 
 import datetime as dt
@@ -10,11 +13,11 @@ import hashlib
 import json
 
 from . import bd
-from .clasificar import clasificar, clave
-from .extracto import leer, normalizar
+from .clasificar import clasificar, clave, con_sentido, persona
+from .extracto import ExtractoNoValido, es_extracto_normal, leer, leer_normal, normalizar
 
 ANOTACIONES = ("cat", "origen", "confianza", "revisar", "motivo", "sugerencia", "contra", "nota", "etiqueta",
-               "enlace", "partes")
+               "enlace", "partes", "detalle")
 
 
 def _id_cuenta(c):
@@ -31,6 +34,8 @@ def _rol_inicial(c):
 
 
 def importar(con, datos, archivo):
+    if es_extracto_normal(datos):
+        return completar(con, datos)
     ext = leer(datos, archivo)
     desde, hasta = ext.desde.isoformat(), ext.hasta.isoformat()
     huella = hashlib.sha256(datos).hexdigest()
@@ -90,7 +95,7 @@ def _movimientos(con, cid, movs, desde, hasta, n_ext):
             nuevos += 1
         fila = {"id": mid, "cuenta": cid, "fecha": m.fecha.isoformat(), "orden": i, "descripcion": m.descripcion,
                 "tipo": m.tipo, "importe": m.importe, "saldo": m.saldo, "comision": m.comision,
-                "conciliado": int(m.conciliado), "clave": clave(m.descripcion), "extracto": n_ext, **nota}
+                "conciliado": int(m.conciliado), "clave": clave(m.descripcion, nota.get("detalle")), "extracto": n_ext, **nota}
         con.execute(f"INSERT INTO movimientos ({','.join(fila)}) VALUES ({','.join('?' * len(fila))})",
                     list(fila.values()))
     for viejo in antes:
@@ -99,3 +104,40 @@ def _movimientos(con, cid, movs, desde, hasta, n_ext):
     for viejo, nuevo in cambios.items():
         con.execute("UPDATE movimientos SET enlace=? WHERE enlace=?", (nuevo, viejo))
     return nuevos, len(filas)
+
+
+def completar(con, datos):
+    """Añade a cada movimiento el detalle que trae el extracto normal. No crea ni borra nada."""
+    filas = leer_normal(datos)
+    mios = [dict(r) for r in con.execute("SELECT * FROM movimientos WHERE cuenta='principal' ORDER BY fecha, orden")]
+    if not mios:
+        raise ExtractoNoValido("Sube primero el extracto consolidado («Consolidated statement»): es el que trae todas "
+                               "tus cuentas. Este solo sirve para completar sus datos.")
+    por_importe = {}
+    for m in mios:
+        por_importe.setdefault(m["importe"], []).append(m)
+    encontrados = identificados = 0
+    usados, dudosos = set(), [m for m in mios if normalizar(m["descripcion"]) in ("money added via bizum", "top up")]
+    dentro = [m for m in dudosos if filas[0].fecha <= dt.date.fromisoformat(m["fecha"]) <= filas[-1].fecha]
+    for f in filas:
+        def lejos(m):
+            # El saldo es casi una huella: si coincide, es ese movimiento
+            return (m["saldo"] != f.saldo, abs((dt.date.fromisoformat(m["fecha"]) - f.fecha).days))
+        cerca = [m for m in por_importe.get(f.importe, []) if m["id"] not in usados
+                 and abs((dt.date.fromisoformat(m["fecha"]) - f.fecha).days) <= 3]
+        if not cerca:
+            continue
+        m = min(cerca, key=lejos)
+        usados.add(m["id"])
+        encontrados += 1
+        if not con_sentido(m) or normalizar(f.descripcion) == normalizar(m["descripcion"]) or not persona(f.descripcion):
+            continue
+        if m in dudosos:
+            identificados += 1
+            con.execute("UPDATE movimientos SET detalle=?, clave=? WHERE id=?",
+                        (f.descripcion[:200], clave(m["descripcion"], f.descripcion), m["id"]))
+    if not encontrados:
+        raise ExtractoNoValido("Ningún movimiento de este extracto coincide con los que ya tienes. "
+                               "Comprueba que es de tu cuenta en euros y del mismo periodo.")
+    clasificar(con)
+    return {"detalle": True, "coinciden": encontrados, "bizum": len(dentro), "identificados": identificados}

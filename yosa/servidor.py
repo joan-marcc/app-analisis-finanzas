@@ -6,20 +6,23 @@ import mimetypes
 import os
 import threading
 import traceback
+from contextlib import contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import VERSION, bd, gemini
-from .clasificar import GENERICAS, clasificar
+from . import VERSION, bd, copias, gemini, informes, prevision, viajes
+from .calidad import calidad
+from .cierre import cierre
+from .clasificar import GENERICAS, clasificar, con_sentido, es_comercio, poner_al_dia
 from .extracto import ExtractoNoValido, normalizar
-from .finanzas import Libro
+from .finanzas import Libro, fin_mes, meses_entre
 from .importar import ANOTACIONES, importar
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 LIMITE = 64 * 1024 * 1024
 CAMPOS_MOV = ("id", "cuenta", "fecha", "descripcion", "nombre", "tipo", "importe", "saldo", "comision", "conciliado",
-              "clave", "cat", "origen", "confianza", "revisar", "motivo", "nota", "etiqueta", "enlace")
+              "clave", "cat", "origen", "confianza", "revisar", "motivo", "nota", "etiqueta", "enlace", "detalle")
 
 
 class Aviso(Exception):
@@ -45,8 +48,10 @@ def entero(x, minimo=0):
 
 
 class Api:
-    def __init__(self, con):
+    def __init__(self, con, fuera=nullcontext):
         self.con = con
+        self.fuera = fuera          # suelta la aplicación mientras se espera a internet
+        self.vigilante = None
 
     # ---------------------------------------------------------- lectura
 
@@ -60,38 +65,72 @@ class Api:
         L = Libro(self.con)
         aj = dict(L.aj)
         aj["tiene_gemini"] = bool(aj.pop("gemini_clave"))
+        # Meses terminados sin informe: solo los que ya tienen todos sus datos
+        cerrados = {r["periodo"] for r in self.con.execute("SELECT periodo FROM informes")}
+        completos = [] if L.vacio else [m for m in meses_entre(L.inicio, L.fin) if fin_mes(m) <= L.fin and m not in cerrados]
         return {"version": VERSION, "vacio": L.vacio, "ajustes": aj, "categorias": list(L.cats.values()),
                 "cuentas": list(L.cuentas.values()), "inicio": L.inicio.isoformat(), "fin": L.fin.isoformat(),
                 "hoy": L.hoy.isoformat(), "ingreso_mensual": L.ingreso_mensual,
-                "revisar": sum(m["revisar"] or 0 for m in L.movs),
+                "revisar": sum(m["revisar"] or 0 for m in L.movs), "sin_cerrar": completos,
+                "copia": self._copia(),
                 "etiquetas": sorted({m["etiqueta"] for m in L.movs if m["etiqueta"]}),
                 "huecos": [[(a[1] + dt.timedelta(1)).isoformat(), (b[0] - dt.timedelta(1)).isoformat()]
                            for a, b in zip(L.bloques, L.bloques[1:])],
                 "extractos": [{k: e[k] for k in ("id", "archivo", "desde", "hasta", "importado")} for e in L.extractos]}
 
+    def _copia(self):
+        hechas = copias.lista(self.con)
+        return {"ultima": hechas[0] if hechas else None, "error": self.vigilante.error if self.vigilante else ""}
+
     def get_resumen(self, q):
         L = Libro(self.con)
-        return L.resumen(*self._periodo(L, q))
+        c = calidad(L)
+        return {**L.resumen(*self._periodo(L, q)), "tareas": {
+            "viajes": [p["nombre"] for p in viajes.propuestos(L)], "calidad": c["comercios"],
+            "desacuerdos": c["gemini"]["desacuerdos"]}}
+
+    def get_calidad(self, q):
+        L = Libro(self.con)
+        return {**calidad(L), "sin_opinion": len(gemini.sin_opinion(self.con))}
+
+    def get_prevision(self, q):
+        return prevision.prevision(Libro(self.con), max(3, min(36, int(q.get("meses") or 12))))
+
+    def get_cierre(self, q):
+        L = Libro(self.con)
+        r = cierre(L, q.get("mes"))
+        if r:
+            r["informe"] = next((i for i in informes.lista(L) if i["periodo"] == r["mes"]), None)
+        return r
+
+    def get_informes(self, q):
+        return {"informes": informes.lista(Libro(self.con)), "carpeta": str(informes.carpeta())}
+
+    def get_viajes(self, q):
+        L = Libro(self.con)
+        a, b = self._periodo(L, q)
+        total = -sum(x.importe for x in L.flujos(a, b) if L.tipo(x.cat) == "gasto")
+        return {"propuestos": [{**p, "filas": [{**self._mov(L, m), "marcado": si, "porque": porque} for m, si, porque in p["filas"]]}
+                               for p in viajes.propuestos(L)],
+                "etiquetados": viajes.etiquetados(L, a, b), "gastos": total}
+
+    def get_copias(self, q):
+        return {"carpeta": str(copias.carpeta(self.con)), "copias": copias.lista(self.con),
+                "error": self.vigilante.error if self.vigilante else ""}
 
     def get_estados(self, q):
         L = Libro(self.con)
         a, b = self._periodo(L, q)
         return {"desde": a.isoformat(), "hasta": b.isoformat(), "resultados": L.resultados(a, b, q.get("vista") == "devengo"),
                 "balance": L.balance(b), "balance_inicial": L.balance(a - dt.timedelta(days=1)), "puente": L.puente(a, b),
-                "caja": L.caja(a, b), "colchon": L.plan()["emergencia"]}
+                "caja": L.caja(a, b), "colchon": L.plan()["emergencia"], "evolucion": L.evolucion(a, b)}
 
     def get_gastos(self, q):
         L = Libro(self.con)
         a, b = self._periodo(L, q)
         g = L.gastos(a, b, q.get("vista") == "devengo")
-        etiquetas = {}
-        for x in L.asientos:
-            if x.mov["etiqueta"] and L.tipo(x.cat) in ("gasto", "pendiente") and a <= x.fecha <= b:
-                e = etiquetas.setdefault(x.mov["etiqueta"], {"nombre": x.mov["etiqueta"], "total": 0, "n": 0})
-                e["total"] -= x.importe
-                e["n"] += 1
         ingresos = sum(x.importe for x in L.flujos(a, b) if L.tipo(x.cat) == "ingreso")
-        return {**g, "etiquetas": sorted(etiquetas.values(), key=lambda e: -e["total"]), "ingresos": ingresos,
+        return {**g, "ingresos": ingresos,
                 "ingreso_mensual": L.ingreso_mensual, "desde": a.isoformat(), "hasta": b.isoformat()}
 
     def get_inversiones(self, q):
@@ -148,6 +187,7 @@ class Api:
             raise Aviso("Ese movimiento ya no existe.")
         out = {"movimiento": self._mov(L, m), "ingreso_mensual": L.ingreso_mensual,
                "iguales": sum(1 for x in L.movs if x["clave"] == m["clave"]), "generica": m["clave"] in GENERICAS,
+               "comercio": es_comercio(m),
                "reembolsos": [self._mov(L, x) for x in L.movs if x["enlace"] == m["id"]],
                "origen_reembolso": self._mov(L, L.por_id[m["enlace"]]) if m["enlace"] in L.por_id else None}
         if m["importe"] > 0:
@@ -167,12 +207,14 @@ class Api:
     def get_revisar(self, q):
         """La bandeja «Por aclarar»: entradas una a una; comercios agrupados."""
         L = Libro(self.con)
-        entradas, personas, comercios = [], [], {}
+        entradas, personas, propias, comercios = [], [], [], {}
         for m in reversed(L.movs):
             if not m["revisar"]:
                 continue
             x = self._mov(L, m)
-            if m["importe"] > 0:
+            if L.tipo(m["cat"]) in ("traspaso", "inversion") and not m["conciliado"]:
+                propias.append(x)       # dinero entre tú y tú: falta saber de qué cuenta se trata
+            elif m["importe"] > 0:
                 s = json.loads(m["sugerencia"]) if m["sugerencia"] else None
                 x["sugerido"] = self._mov(L, L.por_id[s["enlace"]]) if s and s["enlace"] in L.por_id else None
                 entradas.append(x)
@@ -183,7 +225,7 @@ class Api:
                 g["ids"].append(m["id"])
                 g["total"] += m["importe"]
                 g["veces"] += 1
-        return {"entradas": entradas, "personas": personas,
+        return {"entradas": entradas, "personas": personas, "propias": propias,
                 "comercios": sorted(comercios.values(), key=lambda g: g["total"]),
                 "gemini": {"activo": bool(L.aj["gemini_clave"]), "pendientes": len(gemini.desconocidos(self.con))}}
 
@@ -204,18 +246,32 @@ class Api:
             except ValueError:
                 raise Aviso("El archivo JSON está dañado.") from None
             if doc.get("formato") == "yosa-copia":
-                bd.restaurar(self.con, doc)
+                self._restaurar(doc)
                 return {"clase": "copia"}
             if doc.get("formato") == "yosa-config":
                 self._configurar(doc)
                 return {"clase": "config"}
             raise Aviso("Ese JSON no es de esta aplicación.")
         r = importar(self.con, datos, nombre)
+        if r.get("detalle"):
+            return {"clase": "detalle", **r}
         carpeta = bd.CARPETA / "extractos"
         carpeta.mkdir(parents=True, exist_ok=True)
         limpio = "".join(c if c.isalnum() or c in "-_." else "_" for c in Path(nombre).name)[-120:] or "extracto.csv"
         (carpeta / limpio).write_bytes(datos)
         return {"clase": "extracto", **r}
+
+    def _restaurar(self, doc):
+        copias.hacer(self.con, "antes-de-restaurar")
+        bd.restaurar(self.con, doc)
+        poner_al_dia(self.con, VERSION)
+        copias.recuperar_informes(self.con)
+
+    def post_copia_restaurar(self, d):
+        self._restaurar(copias.leer(self.con, d.get("archivo")))
+
+    def post_copia_ahora(self, d):
+        copias.hacer(self.con)
 
     def _configurar(self, doc):
         for k, v in doc.get("ajustes", {}).items():
@@ -240,10 +296,15 @@ class Api:
                 self.post_bien(b)
         clasificar(self.con)
 
-    def _regla(self, clave, cat, importe=None):
-        self.con.execute("DELETE FROM reglas WHERE origen='usuario' AND clave=? AND importe IS ?", (clave, importe))
-        return self.con.execute("INSERT INTO reglas (clave, importe, cat, origen, confianza) VALUES (?,?,?,'usuario',1)",
-                                (clave, importe, cat)).lastrowid
+    def _regla(self, clave, cat, importe=None, sentido=None):
+        """Recuerda una decisión tuya. Devuelve (id, reglas que sustituye) para poder deshacer."""
+        cuales = "FROM reglas WHERE origen='usuario' AND clave=? AND importe IS ? AND (sentido IS NULL OR ? IS NULL OR sentido=?)"
+        datos = (clave, importe, sentido, sentido)
+        previas = [dict(r) for r in self.con.execute("SELECT * " + cuales, datos)]
+        self.con.execute("DELETE " + cuales, datos)
+        nueva = self.con.execute("INSERT INTO reglas (clave, importe, cat, origen, confianza, sentido) VALUES (?,?,?,'usuario',1,?)",
+                                 (clave, importe, cat, sentido)).lastrowid
+        return nueva, previas
 
     def _cat(self, cat):
         r = self.con.execute("SELECT * FROM categorias WHERE id=?", (cat,)).fetchone()
@@ -258,7 +319,7 @@ class Api:
         if not filas:
             raise Aviso("Ese movimiento ya no existe.")
         antes = [{"id": f["id"], **{k: f[k] for k in ANOTACIONES}} for f in filas]
-        regla = None
+        nuevas, previas = [], []
         for f in filas:
             nuevo = {}
             for k in ("nota", "etiqueta"):
@@ -289,43 +350,88 @@ class Api:
         if d.get("cat"):
             for f in filas:
                 self.con.execute("UPDATE movimientos SET cat=? WHERE enlace=?", (d["cat"], f["id"]))
-        previa = None
-        if d.get("siempre") and d.get("cat") and filas[0]["clave"] not in GENERICAS:
-            previa = [dict(r) for r in self.con.execute(
-                "SELECT * FROM reglas WHERE origen='usuario' AND clave=? AND importe IS NULL", (filas[0]["clave"],))]
-            regla = self._regla(filas[0]["clave"], d["cat"])
-        if regla or d.get("auto"):
+        if d.get("siempre") and d.get("cat"):
+            # Una regla por comercio; en pagos a personas, solo en ese sentido
+            for clave, m in {f["clave"]: f for f in filas if f["clave"] not in GENERICAS}.items():
+                nueva, antiguas = self._regla(clave, d["cat"], None, (1 if m["importe"] > 0 else -1) if con_sentido(m) else None)
+                nuevas.append(nueva)
+                previas += antiguas
+        if nuevas or d.get("auto"):
             clasificar(self.con)
-        return {"antes": antes, "regla": regla, "regla_previa": previa}
+        return {"antes": antes, "reglas": nuevas, "reglas_previas": previas}
 
     def post_deshacer(self, d):
-        if d.get("regla"):
-            self.con.execute("DELETE FROM reglas WHERE id=?", (d["regla"],))
-            for r in d.get("regla_previa") or []:
-                self._regla(r["clave"], r["cat"])
-        for f in d.get("antes", []):
+        for i in d.get("reglas") or []:
+            self.con.execute("DELETE FROM reglas WHERE id=?", (i,))
+        for r in d.get("reglas_previas") or []:
+            self._regla(r["clave"], r["cat"], r.get("importe"), r.get("sentido"))
+        for f in d.get("antes") or []:
             self.con.execute(f"UPDATE movimientos SET {','.join(k + '=?' for k in ANOTACIONES)} WHERE id=?",
                              [*(f.get(k) for k in ANOTACIONES), f["id"]])
             self.con.execute("UPDATE movimientos SET cat=? WHERE enlace=?", (f.get("cat"), f["id"]))
         clasificar(self.con)
 
+    def post_confirmar(self, d):
+        """Da por buenas (o corrige) las categorías de varios comercios a la vez."""
+        nuevas, previas = [], []
+        for x in d.get("comercios") or []:
+            nueva, antiguas = self._regla(str(x["clave"]), self._cat(x["cat"])["id"])
+            nuevas.append(nueva)
+            previas += antiguas
+        clasificar(self.con)
+        return {"antes": [], "reglas": nuevas, "reglas_previas": previas}
+
+    def post_viaje_ignorar(self, d):
+        ya = bd.ajustes(self.con)["viajes_ignorados"]
+        bd.guardar_ajuste(self.con, "viajes_ignorados", [*ya, str(d["id"])][-200:])
+
+    def post_prevision(self, d):
+        """Guarda los supuestos que has cambiado; vacío = volver a los de partida."""
+        limpio = {}
+        for k in ("sueldo", "gasto", "aporte_emergencia", "aporte_inversion"):
+            if d.get(k) is not None:
+                limpio[k] = entero(d[k])
+        if d.get("sobrante") is not None:
+            if d["sobrante"] not in prevision.DESTINOS:
+                raise Aviso("Opción no válida.")
+            limpio["sobrante"] = d["sobrante"]
+        if d.get("puntuales"):
+            limpio["puntuales"] = [{"nombre": str(p.get("nombre") or "Gasto previsto").strip()[:60],
+                                    "importe": entero(p.get("importe"), 1), "mes": fecha_ok(f"{p.get('mes')}-01")[:7]}
+                                   for p in d["puntuales"][:40]]
+        bd.guardar_ajuste(self.con, "previstos", limpio)
+
+    def post_informe(self, d):
+        L = Libro(self.con)
+        if not informes.rango(L, str(d.get("periodo"))) or not str(d.get("html", "")).lstrip().lower().startswith("<!doctype html>"):
+            raise Aviso("No he podido guardar el informe.")
+        return {"archivo": informes.guardar(L, d["periodo"], d.get("titulo", ""), d["html"])}
+
     def post_gemini(self, d):
-        r = gemini.clasificar_desconocidos(self.con)
+        r = gemini.clasificar_desconocidos(self.con, self.fuera, bool(d.get("otra_vez")))
         clasificar(self.con)
         return r
+
+    def post_gemini_opinion(self, d):
+        return gemini.segunda_opinion(self.con, self.fuera)
 
     def post_gemini_probar(self, d):
         clave = (d.get("clave") or "").strip() or bd.ajustes(self.con)["gemini_clave"]
         if not clave:
             raise Aviso("Pega primero tu clave de Gemini.")
-        modelos = gemini.modelos(clave)
+        with self.fuera():
+            modelos = gemini.modelos(clave)
         bd.guardar_ajuste(self.con, "gemini_clave", clave)
         return {"modelos": modelos}
 
     def post_ajustes(self, d):
         numeros = {"ingreso_mensual", "aporte_emergencia", "aporte_inversion", "umbral_entrada", "umbral_persona"}
         for k, v in d.items():
-            if k in numeros:
+            if k in ("version", "viajes_ignorados", "previstos"):
+                raise Aviso("Ese ajuste no se cambia así.")
+            if k == "carpeta_copias":
+                v = self._carpeta_copias(str(v).strip())
+            elif k in numeros:
                 v = entero(v)
             elif k == "meses_emergencia":
                 v = max(1, min(24, entero(v)))
@@ -336,6 +442,21 @@ class Api:
             bd.guardar_ajuste(self.con, k, v)
         if {"umbral_entrada", "umbral_persona", "titular"} & set(d):
             clasificar(self.con)
+
+    @staticmethod
+    def _carpeta_copias(ruta):
+        if not ruta:
+            return ""
+        p = Path(ruta.strip('"')).expanduser()
+        if not p.is_absolute():
+            raise Aviso("Escribe la ruta completa, por ejemplo D:\\Copias.")
+        try:
+            p.mkdir(parents=True, exist_ok=True)
+            (p / ".prueba-yosa").write_text("ok", encoding="utf-8")
+            (p / ".prueba-yosa").unlink()
+        except OSError:
+            raise Aviso("No puedo escribir en esa carpeta. Comprueba que existe y que tienes permiso.") from None
+        return str(p)
 
     def post_cuenta(self, d):
         if d.get("rol") not in ("emergencia", "anual", "ahorro"):
@@ -391,6 +512,8 @@ class Api:
         bid = self._guardar("bienes", d.get("id"), datos)
         if d.get("valor") is not None:
             self.post_bien_valor({"bien": bid, "valor": d["valor"], "fecha": d.get("fecha_valor")})
+        if tipo == "cuenta":        # puede explicar traspasos a ti mismo que estaban por aclarar
+            clasificar(self.con)
 
     def post_bien_valor(self, d):
         f = fecha_ok(d.get("fecha") or dt.date.today().isoformat())
@@ -403,6 +526,7 @@ class Api:
     def post_bien_borrar(self, d):
         self.con.execute("DELETE FROM valoraciones WHERE bien=?", (d.get("id"),))
         self.con.execute("DELETE FROM bienes WHERE id=?", (d.get("id"),))
+        clasificar(self.con)
 
     def post_presupuesto(self, d):
         self._cat(d.get("cat"))
@@ -450,7 +574,7 @@ class Api:
 
     def post_regla(self, d):
         self._cat(d.get("cat"))
-        self._regla(d["clave"], d["cat"], d.get("importe"))
+        self._regla(d["clave"], d["cat"], d.get("importe"), d.get("sentido"))
         clasificar(self.con)
 
     def post_regla_borrar(self, d):
@@ -460,6 +584,7 @@ class Api:
     def post_borrar_todo(self, d):
         if d.get("confirmo") != "BORRAR":
             raise Aviso("Escribe BORRAR para confirmar.")
+        copias.hacer(self.con, "antes-de-borrar")
         for t in bd.TABLAS:
             if t != "categorias":
                 self.con.execute(f"DELETE FROM {t}")
@@ -473,14 +598,14 @@ class Peticion(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def _responder(self, estado, cuerpo, tipo="application/json; charset=utf-8", extra=()):
+    def _responder(self, estado, cuerpo, tipo="application/json; charset=utf-8", extra=(), csp=None):
         self.send_response(estado)
         self.send_header("Content-Type", tipo)
         self.send_header("Content-Length", str(len(cuerpo)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy",
+        self.send_header("Content-Security-Policy", csp or
                          "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
                          "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         for k, v in extra:
@@ -505,8 +630,10 @@ class Peticion(BaseHTTPRequestHandler):
             try:
                 r = funcion(*args)
                 con.commit()
+                if self.command == "POST" and self.api.vigilante:
+                    self.api.vigilante.cambio()
                 self._json(200, r if r is not None else {"ok": True}, extra)
-            except (Aviso, ExtractoNoValido, gemini.ErrorGemini) as e:
+            except (Aviso, ExtractoNoValido, gemini.ErrorGemini, copias.ErrorCopia) as e:
                 con.rollback()
                 self._json(400, {"error": str(e)})
             except (KeyError, TypeError, ValueError) as e:
@@ -531,6 +658,8 @@ class Peticion(BaseHTTPRequestHandler):
             if url.path == "/api/copia":
                 extra = [("Content-Disposition", f'attachment; filename="yosa-copia-{dt.date.today()}.json"')]
             return self._ejecutar(f, q, extra=extra)
+        if url.path.startswith("/informes/"):
+            return self._informe(unquote(url.path[10:]))
         ruta = (WEB / (unquote(url.path).lstrip("/") or "index.html")).resolve()
         if not ruta.is_relative_to(WEB) or not ruta.is_file():
             return self._responder(404, b"No encontrado", "text/plain; charset=utf-8")
@@ -539,6 +668,14 @@ class Peticion(BaseHTTPRequestHandler):
         if tipo.startswith("text/"):
             tipo += "; charset=utf-8"
         self._responder(200, ruta.read_bytes(), tipo)
+
+    def _informe(self, archivo):
+        """Un informe guardado. Se abre aislado: sin scripts ni acceso a la aplicación."""
+        ruta = informes.carpeta() / archivo
+        if not informes.ARCHIVO.match(archivo) or not ruta.is_file():
+            return self._responder(404, "Ese informe ya no está.".encode(), "text/plain; charset=utf-8")
+        self._responder(200, ruta.read_bytes(), "text/html; charset=utf-8", csp=(
+            "sandbox allow-modals; default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; frame-ancestors 'none'"))
 
     def do_POST(self):
         largo = int(self.headers.get("Content-Length") or 0)
@@ -568,6 +705,30 @@ class Servidor(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
 
 
-def crear(puerto, con=None):
-    clase = type("P", (Peticion,), {"api": Api(con or bd.abrir()), "cerrojo": threading.Lock()})
-    return Servidor(("127.0.0.1", puerto), clase)
+def crear(puerto, con=None, copiar=True):
+    con = con or bd.abrir()
+    cerrojo = threading.Lock()
+
+    @contextmanager
+    def fuera():
+        con.commit()
+        cerrojo.release()
+        try:
+            yield
+        finally:
+            cerrojo.acquire()
+
+    api = Api(con, fuera)
+    srv = Servidor(("127.0.0.1", puerto), type("P", (Peticion,), {"api": api, "cerrojo": cerrojo}))
+    srv.vigilante = api.vigilante = copias.Vigilante(con, cerrojo) if copiar else None
+    if bd.ajustes(con)["version"] != VERSION:
+        if copiar:
+            try:
+                copias.hacer(con, "antes-de-actualizar")
+            except copias.ErrorCopia as e:
+                api.vigilante.error = str(e)
+        poner_al_dia(con, VERSION)
+        con.commit()
+    if copiar:
+        api.vigilante.ahora()
+    return srv

@@ -1,6 +1,7 @@
-import { h, pedir, enviar, eur, eur0, pct, num, mesLargo, mesCorto, fecha, titulo, tabla, td, tdr, campo, dialogo, selectorCategoria, segmentado, cadaCuanto, aCentimos, aTexto, avisar, intentar, nombreCat } from '../util.js';
-import { linea, tramo } from '../graficos.js';
+import { h, pedir, enviar, eur, eur0, pct, num, mesLargo, mesCorto, fecha, titulo, tabla, td, tdr, campo, dialogo, selectorCategoria, segmentado, pestanas, cadaCuanto, aCentimos, aTexto, avisar, intentar, nombreCat } from '../util.js';
+import { linea, lineas, pista, tope, tramo } from '../graficos.js';
 import { pago } from './comun.js';
+import prevision from './prevision.js';
 
 /** Formulario de pago periódico; también lo usa la ficha de movimiento. */
 export function editarPago(E, c, alGuardar) {
@@ -31,12 +32,17 @@ export function editarPago(E, c, alGuardar) {
   });
 }
 
-export default async function plan({ E, cabecera, titulo: nombre, recargar }) {
+const PESTANAS = [['sueldo', 'Reparto del sueldo'], ['fondos', 'Fondos'], ['presupuesto', 'Presupuesto'], ['prevision', 'Previsión']];
+
+export default async function plan(ctx) {
+  const { E, sub, cabecera, titulo: nombre, recargar } = ctx;
+  const pestana = PESTANAS.some(([k]) => k === sub) ? sub : 'sueldo', menu = pestanas('plan', PESTANAS, pestana);
+  if (pestana === 'prevision') return [cabecera(nombre), menu, await prevision(ctx)];
   const p = await pedir('plan');
   const ing = p.ingreso_mensual;
-  return [cabecera(nombre), h('div.pila', {},
-    ing ? reparto(p, recargar) : h('p.nota-c', {}, 'Para calcular porcentajes necesito tu sueldo mensual. ', h('a', { href: '#/ajustes' }, 'Indícalo en Ajustes')),
-    anuales(E, p, recargar), emergencia(p, recargar), presupuesto(p, recargar))];
+  const cuerpo = { sueldo: () => (ing ? reparto(p, recargar) : h('p.nota-c', {}, 'Para calcular porcentajes necesito tu sueldo mensual. ', h('a', { href: '#/ajustes' }, 'Indícalo en Ajustes'))),
+    fondos: async () => [anuales(E, p, recargar), emergencia(p, recargar, await pedir('prevision'))], presupuesto: () => presupuesto(p, recargar) }[pestana];
+  return [cabecera(nombre), menu, h('div.pila', {}, await cuerpo())];
 }
 
 function reparto(p, recargar) {
@@ -73,7 +79,7 @@ function anuales(E, p, recargar) {
     h('div.opc', {}, h('button.boton', { type: 'button', onclick: () => editarPago(E, { nombre: s.nombre, importe: s.importe, meses: 12, proxima: s.proxima, cat: s.cat, clave: s.clave }, recargar) }, 'Sí, añadirlo'),
       h('button.boton', { type: 'button', onclick: async () => { if (await intentar(() => enviar('sugerencia_ignorar', { clave: s.clave }))) recargar(); } }, 'No'))));
   const nuevo = h('button.boton.pri', { type: 'button', onclick: () => editarPago(E, {}, recargar) }, 'Añadir pago');
-  return h('section.bloque', {}, titulo('Fondo de gastos anuales', 'Los pagos anuales no son sorpresas: sabes cuánto y cuándo. Divide cada uno entre 12, aparta esa cantidad todos los meses y, cuando llegue el recibo, el dinero ya estará esperando.', nuevo),
+  return h('section', {}, titulo('Fondo de gastos anuales', 'Los pagos anuales no son sorpresas: sabes cuánto y cuándo. Divide cada uno entre 12, aparta esa cantidad todos los meses y, cuando llegue el recibo, el dinero ya estará esperando.', nuevo),
     sugerencias,
     !lista.length ? h('p.vacio', {}, 'Añade tu primer pago anual, como el seguro de la moto.') : [
       tabla(['Pago', { der: 'Próximo' }, { der: 'Importe' }, { der: 'Al mes' }, { der: 'De tu sueldo' }, { der: 'Al año' }], [
@@ -83,12 +89,12 @@ function anuales(E, p, recargar) {
         h('div', {}, h('p.suave', {}, 'Aparta cada mes'), h('p.grande', {}, eur(p.cuota)),
           p.falta_ya > 0 && h('p.neg', {}, `Además te faltan ${eur(p.falta_ya)} para el pago de este mes.`),
           p.cuota > p.cuota_regular + 1 && h('p', {}, `Es más de lo normal porque hay un pago cerca. Cuando pase, bastará con ${eur(p.cuota_regular)}.`),
-          h('p.suave', { estilo: { marginTop: '8px' } }, p.fondo_anual_en.length ? `Ahora hay ${eur(p.fondo_anual)} en ${p.fondo_anual_en.join(' y ')}.` : ['Aún no sé dónde guardas este fondo. Si es un bolsillo de Revolut, márcalo en ', h('a', { href: '#/ajustes' }, 'Ajustes'), '; si está en otro banco, añádelo en ', h('a', { href: '#/patrimonio' }, 'Bienes y cuentas'), '.'])),
+          h('p.suave', { estilo: { marginTop: '8px' } }, p.fondo_anual_en.length ? `Ahora hay ${eur(p.fondo_anual)} en ${p.fondo_anual_en.join(' y ')}.` : ['Aún no sé dónde guardas este fondo. Si es un bolsillo de Revolut, márcalo en ', h('a', { href: '#/ajustes/general' }, 'Ajustes'), '; si está en otro banco, añádelo en ', h('a', { href: '#/patrimonio' }, 'Bienes y cuentas'), '.'])),
         h('div', {}, h('h3', { estilo: { marginBottom: '6px' } }, 'Cómo irá el fondo si apartas esa cantidad'),
           linea({ nombre: 'Fondo', alto: 200, desdeCero: true, nombreEje: 'Mes', puntos: p.proyeccion.map((x) => ({ etiqueta: mesCorto(x.mes), titulo: `Fin de ${mesLargo(x.mes)}`, valor: x.saldo, filas: x.pagos.map((y) => ({ nombre: y.nombre, valor: eur(-y.importe) })) })) })))]);
 }
 
-function emergencia(p, recargar) {
+function emergencia(p, recargar, prev) {
   const e = p.emergencia, parte = e.meta ? e.actual / e.meta : 0;
   const meses = h('input', { type: 'number', min: 1, max: 24, valor: e.meses_meta, estilo: { width: '76px' }, 'aria-label': 'Meses de gasto que quieres cubrir' });
   meses.addEventListener('change', async () => { if (await intentar(() => enviar('ajustes', { meses_emergencia: +meses.value || 3 }))) recargar(); });
@@ -103,12 +109,15 @@ function emergencia(p, recargar) {
           segmentado([['total', `Todo tu gasto (${eur0(e.total)})`], ['esencial', `Solo lo esencial (${eur0(e.esencial)})`]], e.base_tipo, async (v) => { if (await intentar(() => enviar('ajustes', { base_emergencia: v }))) recargar(); }, 'Base')),
         h('p', {}, !e.falta ? 'Meta conseguida. A partir de aquí puedes destinar ese dinero a invertir.'
           : e.aporte ? `Apartando ${eur(e.aporte)} al mes llegarás en ${num(e.meses_faltan)} ${e.meses_faltan === 1 ? 'mes' : 'meses'}.`
-            : `Te faltan ${eur(e.falta)}. Indica arriba cuánto apartas al mes y te diré cuándo llegas.`))));
+            : [`Te faltan ${eur(e.falta)}. Si metes aquí todo lo que te sobra cada mes, `, prev?.igual.hitos.emergencia?.includes('-') ? `lo completarás en ${mesLargo(prev.igual.hitos.emergencia)}.` : 'tardarás más de un año.', ' ', h('a', { href: '#/plan/prevision' }, 'Probar otras cantidades')]))),
+    prev && e.falta > 0 && h('div', { estilo: { marginTop: '26px' } }, h('h3', { estilo: { marginBottom: '6px' } }, 'Cómo crecerá el fondo'),
+      lineas({ etiquetas: prev.igual.puntos.map((x, i) => (i ? mesCorto(x.mes) : 'Hoy')), titulos: prev.igual.puntos.map((x) => (x.mes === 'hoy' ? 'Hoy' : `Fin de ${mesLargo(x.mes)}`)), alto: 200, series: [{ nombre: 'Fondo de emergencia', color: 'var(--s4)', valores: prev.igual.puntos.map((x) => x.emergencia) }], referencia: { nombre: 'Tu meta', valor: e.meta } })));
 }
 
 function presupuesto(p, recargar) {
   const b = p.presupuesto, conLimite = b.filas.filter((f) => f.limite);
   const total = b.filas.reduce((t, f) => t + f.gastado, 0), limite = conLimite.reduce((t, f) => t + f.limite, 0);
+  const max = tope(b.filas.map((f) => ({ valor: f.gastado, marca: f.media, limite: f.limite })));
   const fila = (f) => {
     const i = h('input', { valor: aTexto(f.limite), inputmode: 'decimal', placeholder: f.media ? aTexto(Math.max(500, Math.round(f.media / 500) * 500)) : 'Sin límite', 'aria-label': `Límite mensual de ${f.nombre}`, estilo: { width: '110px', textAlign: 'right' } });
     i.addEventListener('change', async () => {
@@ -116,12 +125,12 @@ function presupuesto(p, recargar) {
       if (v == null || v < 0) return avisar('Escribe un importe válido.', { mal: true });
       if (await intentar(() => enviar('presupuesto', { cat: f.id, limite: v }))) recargar();
     });
-    const uso = f.limite ? f.gastado / f.limite : null;
-    return h('tr', {}, td(f.nombre), tdr(eur(f.gastado)), h('td', { estilo: { width: '26%' } }, uso != null && h('div.medidor', { clase: uso > 1 ? 'alto' : '', role: 'meter', 'aria-valuenow': Math.round(uso * 100), 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': `${f.nombre}: ${pct(uso)} del límite` }, h('i', { estilo: { width: `${Math.max(0, Math.min(100, uso * 100))}%` } })),
-      uso > 1 && h('span.neg.peq', {}, `Te has pasado ${eur(f.gastado - f.limite)}`)), tdr(i), tdr(f.media == null ? '–' : eur(f.media)));
+    return h('tr', {}, td(f.nombre), tdr(eur(f.gastado)), h('td', { estilo: { width: '36%' } }, pista({ nombre: f.nombre, valor: f.gastado, marca: f.media == null ? null : Math.max(0, f.media), limite: f.limite }, max, { marca: 'Tu media', valor: 'Gastado' }),
+      f.limite && f.gastado > f.limite && h('span.neg.peq', {}, `Te has pasado ${eur(f.gastado - f.limite)}`)), tdr(i), tdr(f.media == null ? '–' : eur(f.media)));
   };
-  return h('section.bloque', {}, titulo(`Presupuesto de ${mesLargo(b.mes)}`, 'Pon un límite mensual a las categorías que quieras vigilar. En gris tienes una propuesta basada en tu media de los últimos meses.',
+  return h('section', {}, titulo(`Presupuesto de ${mesLargo(b.mes)}`, 'Pon un límite mensual a las categorías que quieras vigilar. En gris tienes una propuesta basada en tu media de los últimos meses. Una categoría sale en negativo cuando te han devuelto más de lo que has gastado este mes.',
     h('span.suave.peq', {}, `Datos hasta el día ${b.dia} de ${b.dias}`)),
-  tabla(['Categoría', { der: 'Gastado' }, 'Uso del límite', { der: 'Límite al mes' }, { der: 'Tu media' }], [...b.filas.map(fila),
+  h('div.leyenda', {}, h('span', {}, h('i.mues', { estilo: { background: 'var(--s1)' } }), 'Gastado'), h('span', {}, h('i.rayita'), 'Tu media'), h('span', {}, h('i.rayita.lim'), 'Tu límite')),
+  tabla(['Categoría', { der: 'Gastado' }, 'Frente a lo normal', { der: 'Límite al mes' }, { der: 'Tu media' }], [...b.filas.map(fila),
     h('tr.total', {}, td('Total'), tdr(eur(total)), td(), tdr(limite ? eur(limite) : '–'), tdr(eur(b.filas.reduce((t, f) => t + (f.media || 0), 0))))]));
 }

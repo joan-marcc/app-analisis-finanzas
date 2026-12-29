@@ -1,7 +1,10 @@
-import { h, pedir, enviar, eur, fecha, titulo, tabla, td, tdr, campo, intentar, avisar, aCentimos, aTexto, segmentado, selectorCategoria, dialogo, pct } from '../util.js';
+import { h, pedir, enviar, eur, fecha, titulo, tabla, td, tdr, campo, intentar, avisar, aCentimos, aTexto, segmentado, pestanas, selectorCategoria, dialogo, pct, plural } from '../util.js';
 
-export default async function ajustes({ E, cabecera, titulo: nombre, recargar, elegir }) {
-  const { reglas } = await pedir('reglas');
+const PESTANAS = [['general', 'General'], ['clasificacion', 'Clasificación'], ['datos', 'Datos y copias']];
+
+export default async function ajustes({ E, sub, cabecera, titulo: nombre, recargar, elegir }) {
+  const pestana = PESTANAS.some(([k]) => k === sub) ? sub : 'general';
+  const [{ reglas }, copia] = await Promise.all([pedir('reglas'), pedir('copias')]);
   const a = E.ajustes;
   const guardar = async (datos, texto = 'Guardado.') => { if (await intentar(() => enviar('ajustes', datos))) { avisar(texto); recargar(); } };
   const cambiaTexto = (i, k) => { i.addEventListener('change', () => guardar({ [k]: i.value })); return i; };
@@ -15,30 +18,48 @@ export default async function ajustes({ E, cabecera, titulo: nombre, recargar, e
   };
   const cuentas = E.cuentas.filter((c) => ['fondo', 'bolsillo'].includes(c.tipo));
 
-  return [cabecera(nombre), h('div.pila', {},
+  const general = () => [
     h('section', {}, titulo('Tu empresa'), h('div.form', { estilo: { maxWidth: '560px' } },
       campo('Nombre', cambiaTexto(h('input', { valor: a.nombre }), 'nombre')),
       campo('Sueldo neto al mes (€)', cambiaEuros(h('input', { valor: a.ingreso_mensual ? aTexto(a.ingreso_mensual) : '', placeholder: E.ingreso_mensual ? aTexto(E.ingreso_mensual) : '', ...corto }), 'ingreso_mensual'), 'Si lo dejas vacío se usa tu última nómina. Si cobras 14 pagas, suma el año y divide entre 12.'),
       h('div.campo', {}, h('span', {}, 'Aspecto'), h('div', {}, segmentado([['auto', 'Como el sistema'], ['claro', 'Claro'], ['oscuro', 'Oscuro']], tema, ponerTema, 'Aspecto'))))),
-    gemini(E, recargar, guardar),
     cuentas.length > 0 && h('section.bloque', {}, titulo('Para qué usas cada fondo', 'Revolut no sabe para qué es cada bolsillo. Indícalo aquí y la planificación mirará el saldo correcto.'),
       h('div.form', { estilo: { maxWidth: '560px' } }, cuentas.map((c) => {
         const s = h('select', {}, [['emergencia', 'Fondo de emergencia'], ['anual', 'Fondo de gastos anuales'], ['ahorro', 'Otros ahorros']].map(([v, t]) => h('option', { value: v }, t)));
         s.value = c.rol;
         s.addEventListener('change', async () => { if (await intentar(() => enviar('cuenta', { id: c.id, rol: s.value }))) { avisar('Guardado.'); recargar(); } });
         return campo(c.tipo === 'fondo' ? 'Fondo monetario (Flexible Cash Funds)' : `Bolsillo «${c.nombre}»`, s);
-      }))),
+      })))];
+  const clasificacion = () => [gemini(E, recargar, guardar),
     h('section.bloque', {}, titulo('Cuándo preguntarte', 'Por debajo de estos importes, los Bizum se clasifican solos como «Planes con gente». Por encima, aparecen en Por aclarar.'),
       h('div.form', { estilo: { maxWidth: '560px' } }, h('div.par', {},
         campo('Bizum recibidos desde (€)', cambiaEuros(h('input', { valor: aTexto(a.umbral_entrada), ...corto }), 'umbral_entrada')),
         campo('Bizum enviados desde (€)', cambiaEuros(h('input', { valor: aTexto(a.umbral_persona), ...corto }), 'umbral_persona'))))),
-    categorias(E, recargar), listaReglas(E, reglas, recargar),
+    categorias(E, recargar), listaReglas(E, reglas, recargar)];
+  const datos = () => [copias(E, copia, recargar, elegir, guardar),
     h('section.bloque', {}, titulo('Extractos subidos'),
       E.extractos.length ? tabla(['Archivo', 'Periodo', { der: 'Subido' }], E.extractos.map((x) => h('tr', {}, h('td', { estilo: { overflowWrap: 'anywhere' } }, x.archivo), td(`${fecha(x.desde)} a ${fecha(x.hasta)}`), tdr(fecha(x.importado))))) : h('p.vacio', {}, 'Todavía no has subido ninguno.'),
       E.huecos.map(([x, y]) => h('p.nota-c', { estilo: { marginTop: '10px' } }, `Te faltan los movimientos del ${fecha(x)} al ${fecha(y)}. Sube un extracto que cubra esas fechas.`))),
-    h('section.bloque', {}, titulo('Copia de seguridad', 'Tus datos viven solo en la carpeta «datos» de este ordenador. Guarda una copia de vez en cuando en un sitio seguro. No incluye tu clave de Gemini.'),
-      h('div.opc', {}, h('a.boton', { href: '/api/copia', download: true }, 'Descargar copia'), h('button.boton', { type: 'button', onclick: elegir }, 'Restaurar una copia'),
-        h('button.boton.peli', { type: 'button', onclick: () => borrarTodo(recargar) }, 'Borrar todos los datos'))))];
+    h('section.bloque', {}, titulo('Empezar de cero'), h('button.boton.peli', { type: 'button', onclick: () => borrarTodo(recargar) }, 'Borrar todos los datos'))];
+  return [cabecera(nombre), pestanas('ajustes', PESTANAS, pestana), h('div.pila', {}, { general, clasificacion, datos }[pestana]())];
+}
+
+const MOTIVO = { 'antes-de-actualizar': 'antes de actualizar la aplicación', 'antes-de-restaurar': 'antes de restaurar otra copia', 'antes-de-borrar': 'antes de borrar todo' };
+function copias(E, d, recargar, elegir, guardar) {
+  const ruta = h('input', { valor: E.ajustes.carpeta_copias, placeholder: d.carpeta });
+  const cambiar = h('button.boton', { type: 'button', onclick: () => guardar({ carpeta_copias: ruta.value }, 'Las próximas copias irán a esa carpeta.') }, 'Cambiar');
+  const restaurar = async (c) => {
+    if (!confirm(`¿Volver a la copia del ${fecha(c.fecha)}? Antes guardaré una copia de lo que tienes ahora.`)) return;
+    if (await intentar(() => enviar('copia_restaurar', { archivo: c.archivo }))) { avisar('Copia restaurada.'); recargar(); }
+  };
+  const ahora = h('button.boton', { type: 'button', onclick: async () => { if (await intentar(() => enviar('copia_ahora'))) { avisar('Copia guardada.'); recargar(); } } }, 'Hacer copia ahora');
+  return h('section', {}, titulo('Copia de seguridad', 'Se hace sola unos segundos después de cada cambio, fuera de la carpeta de la aplicación. Si la borras o descargas otra versión, tu trabajo sigue ahí. Se guardan las últimas 30 y una de cada mes. No incluye tu clave de Gemini.'),
+    d.error && h('p.nota-c.neg', { estilo: { marginBottom: '14px' } }, d.error),
+    h('div.form', { estilo: { maxWidth: '640px', marginBottom: '20px' } },
+      campo('Carpeta', h('div.con-sufijo', {}, ruta, cambiar), 'Si pones una carpeta de OneDrive o Google Drive, tus datos saldrán de este ordenador.'),
+      h('div.opc', {}, ahora, h('a.boton', { href: '/api/copia', download: true }, 'Descargar copia'), h('button.boton', { type: 'button', onclick: elegir }, 'Restaurar desde un archivo'))),
+    d.copias.length ? [tabla(['Copia', { der: '' }], d.copias.slice(0, 6).map((c) => h('tr', {}, td(`${fecha(c.fecha)}, ${c.hora}`, c.motivo && h('span.suave.peq', {}, `  ${MOTIVO[c.motivo] || c.motivo}`)), tdr(h('button.enlace', { type: 'button', onclick: () => restaurar(c) }, 'Restaurar'))))),
+      d.copias.length > 6 && h('p.suave.peq', { estilo: { marginTop: '8px' } }, `Hay ${plural(d.copias.length - 6, 'copia más', 'copias más')} en la carpeta.`)] : h('p.vacio', {}, 'Aún no hay ninguna: la primera se hará cuando tengas datos.'));
 }
 
 function gemini(E, recargar, guardar) {
@@ -51,13 +72,15 @@ function gemini(E, recargar, guardar) {
     const r = await intentar(() => enviar('gemini_probar', { clave: clave.value }));
     probar.disabled = false;
     if (!r) return;
-    avisar('Conexión correcta. Los comercios nuevos se clasificarán solos.');
+    avisar('Conexión correcta. Preguntando por los comercios que no conozco…');
     modelo.replaceChildren(...[...new Set([a.gemini_modelo, ...r.modelos])].map((m) => h('option', { value: m }, m)));
     modelo.value = a.gemini_modelo;
     clave.value = ''; clave.placeholder = 'Guardada. Pega otra para cambiarla';
     E.ajustes.tiene_gemini = true;
+    const g = await intentar(() => enviar('gemini'));
+    if (g) avisar(g.preguntados ? `Gemini ha reconocido ${g.resueltos} de ${plural(g.preguntados, 'comercio', 'comercios')}.` : 'No hay comercios nuevos por los que preguntar.', g.resueltos ? { accion: 'Comprobar', alPulsar: () => { location.hash = '#/aclarar/calidad'; } } : {});
   } }, 'Probar y guardar');
-  return h('section.bloque', {}, titulo('Gemini', 'Solo se le pregunta por comercios que la aplicación no conoce. Se envía el nombre del comercio, el importe habitual, el mes y cuántas veces has comprado. Nunca nombres de personas, saldos ni tu IBAN.'),
+  return h('section', {}, titulo('Gemini', 'Se le pregunta por los comercios que la aplicación no conoce y, si pides una segunda opinión, por el resto. Se envía el nombre del comercio, el importe habitual, el mes, cuántas veces has comprado y, como ejemplo, algunos comercios que ya has clasificado con su categoría. Nunca nombres de personas, saldos ni tu IBAN.'),
     h('div.form', { estilo: { maxWidth: '560px' } },
       h('p', {}, 'Crea una clave gratis en ', h('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noreferrer' }, 'Google AI Studio'), ' y pégala aquí. Se guarda en este ordenador.'),
       campo('Clave de la API', h('div.con-sufijo', {}, clave, probar)), campo('Modelo', modelo, 'El modelo ligero basta para clasificar comercios.'),

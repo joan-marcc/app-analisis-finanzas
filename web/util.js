@@ -52,6 +52,7 @@ export const fecha = (f) => `${fechaCorta(f)} ${f.slice(0, 4)}`;
 export const mesCorto = (m) => MES[+m.slice(5, 7) - 1];
 export const mesLargo = (m) => `${MESES[+m.slice(5, 7) - 1]} ${m.slice(0, 4)}`;
 export const mesEje = (ms) => ms.map((m, i) => mesCorto(m) + ((i === 0 && ms.length > 1 && ms[0].slice(0, 4) !== ms.at(-1).slice(0, 4)) || (i > 0 && m.endsWith('-01')) ? ` ${m.slice(2, 4)}` : ''));
+export const mayus = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 export const plural = (n, uno, varios) => `${num(n)} ${n === 1 ? uno : varios}`;
 export function cadaCuanto(m) {
   return { 1: 'cada mes', 2: 'cada 2 meses', 3: 'cada 3 meses', 6: 'cada 6 meses', 12: 'cada año', 24: 'cada 2 años' }[m] || `cada ${m} meses`;
@@ -111,6 +112,9 @@ export function segmentado(opciones, actual, alCambiar, etiqueta) {
   }
   return g;
 }
+/** Pestañas de una pantalla: cada una tiene su propia dirección, así «atrás» funciona. */
+export const pestanas = (ruta, opciones, actual) => h('nav.pestanas', { 'aria-label': 'Apartados' },
+  opciones.map(([id, texto, n]) => h('a', { href: `#/${ruta}/${id}`, 'aria-current': id === actual ? 'page' : null }, texto, n > 0 && h('span.cuenta', {}, n))));
 export function tabla(cabeceras, filas, props = {}) {
   return h('div.tw', {}, h('table', props,
     h('thead', {}, h('tr', {}, cabeceras.map((c) => (c.nodeType ? h('th', { scope: 'col' }, c) : typeof c === 'object' ? h('th.der', { scope: 'col' }, c.der) : h('th', { scope: 'col' }, c))))),

@@ -85,7 +85,7 @@ class Libro:
         self.movs = [dict(r) for r in con.execute("SELECT * FROM movimientos ORDER BY fecha, orden")]
         for m in self.movs:
             m["dia"] = dia(m["fecha"])
-            m["nombre"] = nombre(m["descripcion"], m["contra"])
+            m["nombre"] = nombre(m["descripcion"], m["contra"], m["detalle"])
         self.por_id = {m["id"]: m for m in self.movs}
         self.ops = [dict(r) for r in con.execute("SELECT * FROM operaciones ORDER BY fecha, id")]
         self.extractos = [dict(r) for r in con.execute("SELECT * FROM extractos ORDER BY desde, hasta")]
@@ -290,7 +290,8 @@ class Libro:
             return total
 
         todo = peso(d1)
-        return valor + (round(revalorizacion * peso(f) / todo) if todo else 0), True
+        # Una inversión no vale menos de cero: con importes pequeños el reparto podría dar −1 €
+        return max(0, valor + (round(revalorizacion * peso(f) / todo) if todo else 0)), True
 
     def valor_bien(self, b, f):
         """Valor de mercado estimado de un bien en una fecha; None si no hay datos."""
@@ -301,8 +302,10 @@ class Libro:
         if b["tipo"] in ("cuenta", "deuda"):
             previos = [(d, v) for d, v in puntos if d <= f]
             d0, v0 = previos[-1] if previos else (dt.date.min, 0)
-            if b["tipo"] == "cuenta" and b["cat"]:
-                v0 += sum(-a.importe for a in self.asientos if a.cat == b["cat"] and not a.mov["contra"] and d0 < a.fecha <= f)
+            # Si dos cuentas comparten categoría, las transferencias se apuntan solo a la primera
+            if b["tipo"] == "cuenta" and b["cat"] and b["id"] == next(
+                    x["id"] for x in self.bienes if x["tipo"] == "cuenta" and x["cat"] == b["cat"]):
+                v0 = self._enviado(b["cat"], d0, f, v0)
             return v0
         if compra and b["precio"]:
             puntos = [(compra, b["precio"])] + [p for p in puntos if p[0] > compra]
@@ -321,6 +324,14 @@ class Libro:
             t = (f - d0).days / max(1, (d1 - d0).days)
             return round(v0 * (v1 / v0) ** t) if v0 > 0 and v1 > 0 else round(v0 + (v1 - v0) * t)
         return round(v0 * (1 - tasa) ** ((f - d0).days / 365.25))
+
+    def _enviado(self, cat, desde, hasta, saldo=0):
+        """Saldo fuera de Revolut: lo que has mandado menos lo que ha vuelto, sin bajar de cero
+        (si vuelve más de lo que se sabía, es que allí había dinero que la aplicación no conocía)."""
+        for a in self.asientos:
+            if a.cat == cat and a.mov["cuenta"] == "principal" and not a.mov["contra"] and desde < a.fecha <= hasta:
+                saldo = max(0, saldo - a.importe)
+        return saldo
 
     def balance(self, f):
         """Todo lo que tienes y debes en una fecha."""
@@ -366,14 +377,14 @@ class Libro:
             else:
                 poner(pid, b["nombre"], "otros", v or 0, "", True, "" if v is not None else "Falta indicar su valor")
         # Dinero enviado a una inversión o un fondo que aún no está dado de alta: se cuenta por lo aportado
-        vinculadas = {b["cat"] for b in self.bienes if b["tipo"] == "cuenta"} | {"tsp.propias"}
-        sueltas = defaultdict(int)
-        for a in self.asientos:
-            if a.fecha <= f and self.tipo(a.cat) in ("inversion", "traspaso") and a.cat not in vinculadas \
-                    and not a.mov["contra"] and a.mov["cuenta"] == "principal":
-                sueltas[a.cat] -= a.importe
-        for cat, v in sueltas.items():
-            if v > 0:
+        vinculadas = {b["cat"] for b in self.bienes if b["tipo"] == "cuenta"}
+        sueltas = {a.cat for a in self.asientos if self.tipo(a.cat) in ("inversion", "traspaso")} - vinculadas
+        for cat in sorted(sueltas):
+            v = self._enviado(cat, dt.date.min, f)
+            if v and cat == "tsp.propias":
+                poner("aporte:" + cat, "En tus otros bancos", "efectivo", v, "principal", True,
+                      "Dinero que te has enviado a ti mismo. Si es una inversión o un fondo, cambia su categoría")
+            elif v:
                 inversion = self.tipo(cat) == "inversion"
                 rol = "inversion" if inversion else {"tsp.emergencia": "emergencia", "tsp.anual": "anual"}.get(cat, "ahorro")
                 poner("aporte:" + cat, f"{self.cats[cat]['nombre']} (fuera de Revolut)",
@@ -549,56 +560,68 @@ class Libro:
         dias = max(1, (min(hasta, self.fin) - desde).days + 1)
         al_anio = 365 / dias
 
-        def poner(oid, titulo, texto, importe, filtro=None):
-            obs.append({"id": oid, "titulo": titulo, "texto": texto, "importe": importe, "filtro": filtro})
+        meses = meses_entre(desde, hasta)
+        pos = {m: i for i, m in enumerate(meses)}
+
+        def por_mes(asientos):
+            """La prueba de cada observación: cuánto suma cada mes."""
+            serie = [0] * len(meses)
+            for a in asientos:
+                serie[pos[mes(a.fecha)]] -= a.importe
+            return serie
+
+        def poner(oid, titulo, texto, importe, filtro=None, serie=None, partes=None):
+            obs.append({"id": oid, "titulo": titulo, "texto": texto, "importe": importe, "filtro": filtro,
+                        "serie": serie, "partes": partes})
 
         for r in self.recurrentes():
             if r["activo"] and r["importe"] > r["antes"] * 1.04:
                 sube = r["importe"] - r["antes"]
                 poner("subida:" + r["clave"], f"{r['nombre']} ha subido un {round(100 * sube / r['antes'])} %",
                       f"Pagabas {eur(r['antes'])} al mes y ahora {eur(r['importe'])}. Son {eur(sube * 12)} más al año.",
-                      sube * 12, {"clave": r["clave"]})
+                      sube * 12, {"clave": r["clave"]}, por_mes(a for a in lista if a.mov["clave"] == r["clave"]))
 
         for k in comercios.values():
             if k["devuelto"] > 5000 and k["devuelto"] >= 0.4 * k["comprado"] and k["veces"] >= 3:
                 poner("devoluciones:" + k["clave"], f"Compras y devuelves mucho en {k['nombre']}",
                       f"Compraste por {eur(k['comprado'])} y devolviste {eur(k['devuelto'])} "
                       f"({round(100 * k['devuelto'] / k['comprado'])} %). El gasto real es {eur(k['total'])}.",
-                      k["total"], {"clave": k["clave"]})
+                      k["total"], {"clave": k["clave"]},
+                      partes=[{"nombre": "Te lo quedaste", "valor": k["total"]}, {"nombre": "Devuelto", "valor": k["devuelto"]}])
 
         hormiga = [a for a in lista if -500 < a.importe < 0 and a.mov and a.cat != "imp.banco"
                    and not a.mov["clave"].startswith("bizum ")]
         if len(hormiga) >= 10:
             s = -sum(a.importe for a in hormiga)
             poner("hormiga", f"{len(hormiga)} compras de menos de 5 €",
-                  f"Suman {eur(s)}, unos {eur(round(s * al_anio / 12))} al mes.", s, {"max": 500})
+                  f"Suman {eur(s)}, unos {eur(round(s * al_anio / 12))} al mes.", s, {"max": 500}, por_mes(hormiga))
 
         comisiones = -sum(a.importe for a in lista if a.cat == "imp.banco")
         if comisiones > 500:
             mayor = max((a for a in lista if a.cat == "imp.banco"), key=lambda a: -a.importe)
             poner("comisiones", f"Has pagado {eur(comisiones)} en comisiones",
                   f"La mayor, {eur(-mayor.importe)}, el {mayor.fecha.day}/{mayor.fecha.month} en «{mayor.mov['nombre']}».",
-                  comisiones, {"cat": "imp.banco"})
+                  comisiones, {"cat": "imp.banco"}, por_mes(a for a in lista if a.cat == "imp.banco"))
 
         efectivo = -sum(a.importe for a in lista if a.cat == "efe.cajero")
         if efectivo > 5000:
             poner("efectivo", f"{eur(efectivo)} en efectivo sin rastro",
                   "Es dinero que ha salido del cajero y no se sabe en qué se gastó. Si te acuerdas, cámbiale la categoría.",
-                  efectivo, {"cat": "efe.cajero"})
+                  efectivo, {"cat": "efe.cajero"}, por_mes(a for a in lista if a.cat == "efe.cajero"))
 
         gasolina = [a for a in lista if a.cat == "veh.gasolina" and a.importe < 0]
         if len(gasolina) >= 8:
             s = -sum(a.importe for a in gasolina)
             poner("gasolina", f"Repostas cada {max(1, round(dias / len(gasolina)))} días",
                   f"{len(gasolina)} repostajes de {eur(round(s / len(gasolina)))} de media: {eur(s)} en total, "
-                  f"unos {eur(round(s * al_anio / 12))} al mes.", s, {"cat": "veh.gasolina"})
+                  f"unos {eur(round(s * al_anio / 12))} al mes.", s, {"cat": "veh.gasolina"}, por_mes(gasolina))
 
         subs = [r for r in self.recurrentes() if r["activo"] and self.grupo(r["cat"]) in ("sus", "dep")]
         if subs:
             s = sum(r["importe"] for r in subs)
             poner("cuotas", f"{len(subs)} cuotas fijas activas: {eur(s)} al mes",
                   ", ".join(f"{r['nombre']} ({eur(r['importe'])})" for r in subs) + f". Al año son {eur(s * 12)}.",
-                  s * 12)
+                  s * 12, partes=[{"nombre": r["nombre"], "valor": r["importe"]} for r in subs])
         return obs
 
     # ------------------------------------------------------- inversiones

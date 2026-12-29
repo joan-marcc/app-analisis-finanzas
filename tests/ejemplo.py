@@ -25,10 +25,17 @@ class Ejemplo:
         self.cri, self.acc = [cripto, cripto], [acciones, acciones]
         self.titular, self.filas = titular, []
         self.compras, self.ventas, self.intereses, self.acc_compras, self.acc_ventas = [], [], [], [], []
+        self.viajes, self.filas_viajes = [0, 0], []
 
     def mov(self, dia, texto, importe, tipo="Merchant", comision=0):
         self.saldo += importe
         self.filas.append([f(dt.date.fromisoformat(dia)), texto, tipo, e(importe), e(self.saldo), "€0.00", "€0.00", e(comision)])
+        return self
+
+    def bolsillo(self, dia, texto, importe):
+        """Movimiento dentro del bolsillo «Viajes». importe > 0: entra."""
+        self.viajes[1] += importe
+        self.filas_viajes.append([f(dt.date.fromisoformat(dia)), texto, "Others", e(importe), e(self.viajes[1]), "€0.00", "€0.00", "€0.00"])
         return self
 
     def cripto(self, dia, importe):
@@ -50,8 +57,8 @@ class Ejemplo:
              ["Account Number (IBAN)", "ES0000000000000000000000", "Opening date", "Aug 24, 2023"],
              ["Average balance Q1 2026", "€1.00", "Opening balance", e(self.inicial)],
              ["Average balance Q2 2026", "€1.00", "Closing balance", e(self.saldo)], ["---------"],
-             ["Viajes (EUR)"], ["Average balance Q1 2026", "€0.00", "Opening balance", "€0.00"],
-             ["Average balance Q2 2026", "€0.00", "Closing balance", "€0.00"], ["---------"],
+             ["Viajes (EUR)"], ["Average balance Q1 2026", "€0.00", "Opening balance", e(self.viajes[0])],
+             ["Average balance Q2 2026", "€0.00", "Closing balance", e(self.viajes[1])], ["---------"],
              ["Flexible Cash Funds Summaries"], ["Flexible Cash Funds  (EUR)"],
              ["Average balance Q1 2026", "€1.00", "Opening balance", e(self.fondo[0])],
              ["Average balance Q2 2026", "€1.00", "Closing balance", e(self.fondo[1])], ["---------"],
@@ -63,6 +70,9 @@ class Ejemplo:
              ["Current Accounts Transaction Statements"], ["Personal Account (EUR)"], ["Transaction statement"],
              ["Date", "Description", "Category", "Money in/out", "Balance", "Tax withheld", "Other taxes", "Fees"],
              *self.filas, ["Total", "", "", "€0.00"], ["---------"],
+             *([["Viajes (EUR)"], ["Transaction statement"],
+                ["Date", "Description", "Category", "Money in/out", "Balance", "Tax withheld", "Other taxes", "Fees"],
+                *self.filas_viajes, ["Total", "", "", "€0.00"], ["---------"]] if self.filas_viajes else []),
              ["Flexible Cash Funds Transaction Statements"], ["Flexible Cash Funds  (EUR)"],
              ["Date", "Description", "Net return", "Tax withheld", "Other taxes", "Service fees", "Net return distributed and withdrawn"],
              *self.intereses, ["Total", "", "€0.00"], ["---------"],
