@@ -44,6 +44,12 @@ El móvil tiene que abrirla desde una dirección web. Ahí solo está el program
 
 Desde entonces, cada cambio en `main` se publica solo y el móvil ofrece actualizarse.
 
+### Compartirla
+
+Cualquiera con la dirección puede instalarla y usar la suya: cada persona sube su extracto y sus datos se quedan en su móvil. Tú no ves los de nadie y nadie ve los tuyos. Hace falta una cuenta de Revolut.
+
+Quien la usa ejecuta el programa que haya en tu repositorio, así que protege tu cuenta de GitHub con la verificación en dos pasos. No cambies el nombre del repositorio, porque la dirección cambiaría. Si dejas de publicarla, las que ya estén instaladas siguen abriendo, pero no se actualizan.
+
 ### Instalarla
 
 Hazlo **antes** de subir nada.
@@ -111,7 +117,7 @@ Crea una clave en [Google AI Studio](https://aistudio.google.com/apikey) y péga
 
 En el ordenador, todo está en la carpeta `datos/`: la base de datos, tus informes y una copia de cada extracto. Git la ignora, así que nunca se sube a GitHub, y también ignora cualquier `.csv`, `.xls` o `.xlsx`. La clave de Gemini se guarda ahí mismo sin cifrar.
 
-En el móvil están en el almacén del navegador, dentro del teléfono. Solo puede leerlos la propia aplicación.
+En el móvil están en el almacén del navegador, dentro del teléfono. Solo pueden leerlos las páginas de su misma dirección: si usas GitHub Pages, no publiques en tu cuenta páginas de otros.
 
 En el ordenador, la copia de seguridad se hace sola unos segundos después de cada cambio en `Yo SA - copias`, dentro de tu carpeta de usuario. No va a Documentos porque Windows suele subirla a OneDrive. En **Ajustes, Datos y copias** puedes cambiar la carpeta y volver a una copia anterior. Se guardan las 30 últimas y una de cada mes.
 

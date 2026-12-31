@@ -17,8 +17,8 @@ jobs:
     outputs:
       activado: ${{ steps.paginas.outputs.activado }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - run: python movil/construir.py
@@ -33,7 +33,7 @@ jobs:
           else
             echo "::notice::Montada y probada, pero no publicada: falta activar GitHub Pages (README, «En el móvil»)."
           fi
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         if: steps.paginas.outputs.activado == 'si'
         with:
           path: movil/web
@@ -48,5 +48,5 @@ jobs:
       name: github-pages
       url: ${{ steps.publicada.outputs.page_url }}
     steps:
-      - uses: actions/deploy-pages@v4
+      - uses: actions/deploy-pages@v5
         id: publicada

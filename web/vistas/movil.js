@@ -6,6 +6,8 @@ const instalada = () => navigator.standalone === true || matchMedia('(display-mo
 let ofrecida = null;        // Android deja ofrecer la instalación con un botón
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); ofrecida = e; document.querySelectorAll('.instalar-b').forEach((b) => { b.hidden = false; }); });
 
+addEventListener('appinstalled', () => { ofrecida = null; document.querySelectorAll('.instalar-b').forEach((b) => { b.hidden = true; }); avisar('Instalada. Cierra esta pestaña y ábrela desde su icono.'); });
+
 /** Pide al navegador que no borre los datos cuando le falte espacio. */
 export const asegurar = () => navigator.storage?.persist?.().catch(() => {});
 
@@ -15,9 +17,9 @@ export function instalar() {
   return h('div.zona-s.izq', {}, h('h2', {}, 'Primero, instálala en tu móvil'),
     h('p', {}, APPLE ? 'Hazlo antes de subir nada. En iPhone, lo que subas aquí no pasa a la aplicación instalada, y Safari puede borrar los datos de las webs que no abres en una semana.'
       : 'Así se abre como cualquier aplicación, también sin conexión, y el navegador no borrará tus datos.'),
+    h('button.boton.pri.instalar-b', { type: 'button', hidden: !ofrecida, onclick: async () => { await ofrecida?.prompt(); } }, 'Instalar ahora'),
     h('ol.pasos', {}, (APPLE ? ['Abre esta página en Safari.', 'Pulsa Compartir, el cuadrado con una flecha hacia arriba. Puede estar en el menú de los tres puntos.', 'Elige «Añadir a pantalla de inicio».', 'Ábrela desde el icono y sube allí tu extracto.']
-      : ['Abre el menú de Chrome, los tres puntos de arriba.', 'Elige «Añadir a pantalla de inicio» o «Instalar aplicación».', 'Ábrela desde el icono y sube tu extracto.']).map((t) => h('li', {}, h('span', {}, t)))),
-    h('button.boton.pri.instalar-b', { type: 'button', hidden: !ofrecida, onclick: async () => { await ofrecida?.prompt(); } }, 'Instalar ahora'));
+      : ['Abre el menú de Chrome, los tres puntos de arriba.', 'Elige «Añadir a pantalla de inicio» o «Instalar aplicación».', 'Ábrela desde el icono y sube tu extracto.']).map((t) => h('li', {}, h('span', {}, t)))));
 }
 
 const HOY = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };

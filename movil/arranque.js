@@ -1,5 +1,6 @@
 // Arranque en el móvil: enciende el motor, conecta la pantalla con él y permite usarla sin conexión.
 import { h, usar, avisar } from './util.js';
+import './vistas/movil.js';      // cuanto antes: Android ofrece instalarla nada más abrir la página
 
 const principal = document.getElementById('principal');
 const nota = document.getElementById('nota-arranque');

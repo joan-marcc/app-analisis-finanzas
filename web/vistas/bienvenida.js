@@ -18,6 +18,6 @@ export default function bienvenida({ E, elegir, recargar }) {
     h('div', {}, h('h2', { estilo: { marginBottom: '12px' } }, 'Cómo conseguirlo'),
       h('ol.pasos', {},
         h('li', {}, h('span', {}, 'En Revolut, pide el extracto consolidado («Consolidated statement»), con todos los productos y en inglés.')),
-        h('li', {}, h('span', {}, 'Elige el periodo. Que empiece siempre antes de donde acaban tus datos: los movimientos repetidos no se duplican.')),
+        h('li', {}, h('span', {}, 'Elige el periodo. Para empezar, el último año. Los siguientes, que empiecen antes de donde acaban tus datos: lo repetido no se duplica.')),
         h('li', {}, h('span', {}, MOVIL ? 'Descárgalo en CSV, guárdalo en el móvil y elígelo aquí.' : 'Descárgalo en CSV y suéltalo aquí.')))));
 }
