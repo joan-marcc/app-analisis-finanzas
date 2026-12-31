@@ -18,6 +18,7 @@ class Movil(Temporal):
             p.start()
             self.addCleanup(p.stop)
         movil.abrir()
+        self.addCleanup(lambda: movil.api.con.close())      # Windows no deja borrar una base abierta
 
     def pedir(self, metodo, ruta, consulta="", cuerpo=b"", **cabeceras):
         if isinstance(cuerpo, dict):
