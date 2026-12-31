@@ -22,27 +22,34 @@ class ErrorGemini(Exception):
     pass
 
 
-def _llamar(ruta, clave, cuerpo=None):
-    peticion = urllib.request.Request(
-        f"{BASE}/{ruta}", data=json.dumps(cuerpo).encode() if cuerpo else None,
-        headers={"Content-Type": "application/json", "x-goog-api-key": clave})
+def pedir(url, clave, cuerpo):
+    """Una petición a internet: (código, respuesta). En el móvil la hace el navegador (movil.py)."""
+    peticion = urllib.request.Request(url, data=cuerpo, headers={"Content-Type": "application/json", "x-goog-api-key": clave})
     try:
         with urllib.request.urlopen(peticion, timeout=60) as r:
-            return json.load(r)
+            return r.status, r.read()
     except urllib.error.HTTPError as e:
-        try:
-            detalle = json.load(e)["error"]["message"]
-        except Exception:
-            detalle = e.reason
-        if e.code in (401, 403) or "API key" in str(detalle):
-            raise ErrorGemini("Gemini ha rechazado la clave. Revísala en Ajustes.") from e
-        if e.code == 404:
-            raise ErrorGemini("Ese modelo de Gemini no existe. Elige otro en Ajustes.") from e
-        if e.code == 429:
-            raise ErrorGemini("Has agotado el cupo de Gemini por ahora. Prueba más tarde.") from e
-        raise ErrorGemini(f"Gemini ha respondido con un error: {detalle}") from e
-    except (urllib.error.URLError, TimeoutError) as e:
+        return e.code, e.read()
+
+
+def _llamar(ruta, clave, cuerpo=None):
+    try:
+        codigo, texto = pedir(f"{BASE}/{ruta}", clave, json.dumps(cuerpo).encode() if cuerpo else None)
+    except OSError as e:        # sin conexión o demasiada espera
         raise ErrorGemini("No he podido conectar con Gemini. ¿Tienes internet?") from e
+    if codigo < 400:
+        return json.loads(texto)
+    try:
+        detalle = json.loads(texto)["error"]["message"]
+    except (ValueError, KeyError, TypeError):
+        detalle = f"código {codigo}"
+    if codigo in (401, 403) or "API key" in str(detalle):
+        raise ErrorGemini("Gemini ha rechazado la clave. Revísala en Ajustes.")
+    if codigo == 404:
+        raise ErrorGemini("Ese modelo de Gemini no existe. Elige otro en Ajustes.")
+    if codigo == 429:
+        raise ErrorGemini("Has agotado el cupo de Gemini por ahora. Prueba más tarde.")
+    raise ErrorGemini(f"Gemini ha respondido con un error: {detalle}")
 
 
 def modelos(clave):

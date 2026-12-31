@@ -13,3 +13,7 @@ __pycache__/
 .venv/
 .DS_Store
 Thumbs.db
+
+# Versión del móvil ya montada (movil/construir.py)
+movil/web/
+movil/.pyodide/

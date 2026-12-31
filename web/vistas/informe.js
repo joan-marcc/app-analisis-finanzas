@@ -1,5 +1,5 @@
 // Informe guardado: compone todos los análisis de un periodo en una página fija, con sus gráficas, y la guarda.
-import { h, pedir, enviar, eur, eur0, pct, dinero, signo, fecha, mesCorto, mesLargo, mesEje, titulo, intentar, avisar, mayus, plural } from '../util.js';
+import { h, pedir, enviar, eur, eur0, pct, dinero, signo, fecha, mesCorto, mesLargo, mesEje, titulo, intentar, avisar, mayus, plural, abrirInforme, enlaceInforme, MOVIL } from '../util.js';
 import { linea, reparto } from '../graficos.js';
 import { cifras, concentrado, porGrupo } from './comun.js';
 import { resultados, balance, caja } from './estado.js';
@@ -26,7 +26,7 @@ async function componer(E, p) {
     h('header.portada', {}, h('p.suave', {}, E.ajustes.nombre), h('h1', {}, mensual ? `Cierre de ${mesLargo(p)}` : `Cuentas anuales ${p}`),
       h('p.suave', {}, `Del ${fecha(e.desde)} al ${fecha(e.hasta)}. Guardado el ${fecha(E.hoy)}.`),
       faltan.length > 0 && h('p.nota-c', { estilo: { marginTop: '14px' } }, `Sin datos ${faltan.map(([a, b]) => `del ${fecha(a)} al ${fecha(b)}`).join(', ')}: ningún extracto cubría esos días.`),
-      r.entradas_pendientes.n > 0 && h('p.nota-c', { estilo: { marginTop: '14px' } }, `Cifras provisionales: quedaban ${plural(r.entradas_pendientes.n, 'entrada', 'entradas')} por aclarar, de ${eur(r.entradas_pendientes.importe)}.`)),
+      r.entradas_pendientes.n > 0 && h('p.nota-c', { estilo: { marginTop: '14px' } }, `Cifras provisionales: ${r.entradas_pendientes.n === 1 ? 'quedaba' : 'quedaban'} ${plural(r.entradas_pendientes.n, 'entrada', 'entradas')} por aclarar, de ${eur(r.entradas_pendientes.importe)}.`)),
     c ? parte('El mes en una página', cierre(E, c)) : parte('El año en una página', h('div.pila', {},
       cifras(['Ingresos', eur0(r.ingresos)], ['Gastos', eur0(r.gastos), `${eur0(r.gastos / r.meses.length)} al mes`], ['Ahorro', dinero(r.ahorro, eur0), r.ahorro < 0 ? 'has gastado más de lo ingresado' : r.ingresos > 0 ? `el ${pct(r.ahorro / r.ingresos)} de lo ingresado` : null], ['Patrimonio', eur0(r.balance.patrimonio), `${signo(r.balance.patrimonio - r.inicial, eur0)} en el periodo`]),
       h('section', {}, titulo('Cómo ha evolucionado tu patrimonio'), linea({ nombre: 'Patrimonio neto', alto: 250, desdeCero: true, puntos: r.evolucion.map((x, k) => ({ etiqueta: k ? mesCorto(x.fecha) : 'Inicio', titulo: fecha(x.fecha), valor: x.patrimonio })) })))),
@@ -46,13 +46,13 @@ async function estilo() {
   const css = await (await fetch('estilo.css')).text(), letra = new Uint8Array(await (await fetch('fuentes/instrument-sans.woff2')).arrayBuffer());
   let binario = '';
   for (let k = 0; k < letra.length; k += 8192) binario += String.fromCharCode(...letra.subarray(k, k + 8192));
-  hoja = `${css.replace('fuentes/instrument-sans.woff2', `data:font/woff2;base64,${btoa(binario)}`)}\nbody { display: block; padding: 48px 32px 90px } .informe a { color: inherit; text-decoration: none }`;
+  hoja = `${css.replace('fuentes/instrument-sans.woff2', `data:font/woff2;base64,${btoa(binario)}`)}\nbody { display: block; padding: clamp(24px, 5vw, 48px) clamp(16px, 3.3vw, 32px) 90px } .informe a { color: inherit; text-decoration: none } @media (max-width: 760px) { .graf svg { height: auto } }`;
   return hoja;
 }
 
 /** Dibuja el informe fuera de la vista, espera a las gráficas y devuelve la página completa. */
 async function pagina(E, p) {
-  const cuerpo = await componer(E, p), molde = h('div.molde', { 'aria-hidden': 'true' }, cuerpo);
+  const cuerpo = await componer(E, p), molde = h('div.molde', { 'aria-hidden': 'true', estilo: MOVIL ? { width: `${Math.min(innerWidth - 32, 620)}px` } : null }, cuerpo);
   document.body.append(molde);
   try {
     const graficas = () => [...cuerpo.querySelectorAll('svg')];
@@ -71,6 +71,7 @@ async function pagina(E, p) {
     doc.documentElement.lang = 'es';
     doc.documentElement.dataset.tema = 'claro';
     const utf = doc.createElement('meta'); utf.setAttribute('charset', 'utf-8'); doc.head.prepend(utf);
+    const ancho = doc.createElement('meta'); ancho.name = 'viewport'; ancho.content = 'width=device-width, initial-scale=1'; utf.after(ancho);
     const css = doc.createElement('style'); css.textContent = await estilo(); doc.head.append(css);
     doc.body.append(doc.importNode(cuerpo, true));
     return `<!doctype html>\n${doc.documentElement.outerHTML}`;
@@ -92,8 +93,8 @@ export const estadoInforme = (i) => (!i.archivo ? 'Sin guardar' : haCambiado(i) 
 export function botonGuardar(E, i, recargar) {
   const b = h('button.boton', { type: 'button', clase: i.archivo && !haCambiado(i) ? '' : 'pri', onclick: async () => {
     b.disabled = true; b.textContent = 'Guardando…';
-    if (await intentar(async () => { await guardarInformes(E, [i.periodo]); return true; })) avisar(`Informe de ${nombrePeriodo(i.periodo).toLowerCase()} guardado.`, { accion: 'Abrir', alPulsar: () => open(`informes/${i.periodo.length === 7 ? 'mes' : 'anio'}-${i.periodo}.html`, '_blank', 'noopener') });
+    if (await intentar(async () => { await guardarInformes(E, [i.periodo]); return true; })) avisar(`Informe de ${nombrePeriodo(i.periodo).toLowerCase()} guardado.`, { accion: 'Abrir', alPulsar: () => abrirInforme(`${i.periodo.length === 7 ? 'mes' : 'anio'}-${i.periodo}.html`) });
     recargar();
   } }, i.archivo ? 'Actualizar informe' : 'Guardar informe');
-  return h('div.opc', { estilo: { alignItems: 'center' } }, h('span.suave.peq', {}, estadoInforme(i)), i.archivo && h('a.boton', { href: `informes/${i.archivo}`, target: '_blank', rel: 'noopener' }, 'Abrir'), b);
+  return h('div.opc', { estilo: { alignItems: 'center' } }, h('span.suave.peq', {}, estadoInforme(i)), i.archivo && enlaceInforme(i.archivo, 'boton'), b);
 }

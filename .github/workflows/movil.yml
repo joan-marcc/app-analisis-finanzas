@@ -1,0 +1,52 @@
+name: Versión para el móvil
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: movil
+  cancel-in-progress: true
+jobs:
+  montar:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      activado: ${{ steps.paginas.outputs.activado }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python movil/construir.py
+      - run: node movil/prueba.mjs
+      - name: ¿Está activado GitHub Pages?
+        id: paginas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${{ github.repository }}/pages" --silent 2>/dev/null; then
+            echo "activado=si" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Montada y probada, pero no publicada: falta activar GitHub Pages (README, «En el móvil»)."
+          fi
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.paginas.outputs.activado == 'si'
+        with:
+          path: movil/web
+  publicar:
+    needs: montar
+    if: needs.montar.outputs.activado == 'si'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publicada.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: publicada

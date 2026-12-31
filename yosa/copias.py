@@ -17,6 +17,7 @@ from . import bd, importar
 
 CARPETA = Path(os.environ.get("YOSA_COPIAS") or Path.home() / "Yo SA - copias")
 DIARIAS, MENSUALES, ESPECIALES = 30, 24, 10
+INFORMES = True         # copiar también los informes guardados
 _NOMBRE = re.compile(r"^yosa-copia-(\d{4}-\d{2}-\d{2})(?:-([a-z\-]+))?\.json$")
 
 
@@ -40,7 +41,8 @@ def hacer(con, motivo=None, hoy=None):
         temporal = archivo.with_suffix(".tmp")
         temporal.write_text(json.dumps(bd.exportar(con), ensure_ascii=False), encoding="utf-8")
         os.replace(temporal, archivo)
-        _copiar_nuevos(bd.CARPETA / "informes", destino / "informes")
+        if INFORMES:
+            _copiar_nuevos(bd.CARPETA / "informes", destino / "informes")
         _purgar(destino)
     except OSError as e:
         raise ErrorCopia(f"No he podido guardar la copia de seguridad en «{destino}» ({e.strerror or e}).") from e

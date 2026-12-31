@@ -1,5 +1,5 @@
 // Datos para la declaración de la renta: ventas, dividendos, intereses y pérdidas que te guardas.
-import { h, pedir, eur, eur0, fecha, dinero, titulo, tabla, td, tdr, segmentado, plural, num } from '../util.js';
+import { h, pedir, eur, eur0, fecha, dinero, titulo, tabla, td, tdr, segmentado, plural, num, entregar } from '../util.js';
 import { cascada, columnas } from '../graficos.js';
 import { cifras } from './comun.js';
 
@@ -37,11 +37,11 @@ export function cuerpo(d) {
           series: [{ nombre: 'Ganancia', color: 'var(--s1)', valores: d.por_mes.map((v) => Math.max(0, v)) }, { nombre: 'Pérdida', color: 'var(--s2)', valores: d.por_mes.map((v) => Math.min(0, v)) }], modo: 'pila' })),
         h('section', {}, titulo('Por cada activo'), tabla(['Activo', { der: 'Vendido' }, { der: 'Costó' }, { der: 'Comisión' }, { der: 'Resultado' }],
           [...d.activos.map((a) => h('tr', {}, td(a.simbolo, h('span.suave.peq', { estilo: { display: 'block' } }, `${d.nombres[a.producto]}, ${plural(a.n, 'venta', 'ventas')}`)), tdr(eur(a.venta)), tdr(eur(a.compra)), tdr(eur(a.comision)), tdr(dinero(a.resultado)))),
-            h('tr.total', {}, td('Total'), tdr(eur(suma('venta'))), tdr(eur(suma('compra'))), tdr(eur(suma('comision'))), tdr(dinero(d.ganancias)))])))],
+            h('tr.total', {}, td('Total'), tdr(eur(suma('venta'))), tdr(eur(suma('compra'))), tdr(eur(suma('comision'))), tdr(dinero(d.ganancias)))], { class: 'fichas par' })))],
     d.cobros.length > 0 && h('section', {}, titulo('Intereses y dividendos', 'El bruto es lo que se declara. La retención es el impuesto que ya te han quitado: si es de España se descuenta de lo que pagas; si es de otro país, puede recuperarse una parte.'),
       tabla(['Concepto', { der: 'Bruto' }, { der: 'Retención' }], [...d.cobros.map((c) => h('tr', {}, td(c.nombre), tdr(eur(c.bruto)), tdr(eur(c.retencion)))), h('tr.total', {}, td('Total'), tdr(eur(d.rendimientos)), tdr(eur(d.retenciones)))])),
     d.ventas.length > 0 && h('section', {}, h('details', {}, h('summary', { estilo: { cursor: 'pointer', fontWeight: 600 } }, `Ver ${plural(d.ventas.length, 'venta', 'ventas')} una a una`),
-      tabla(['Activo', 'Comprado', 'Vendido', { der: 'Unidades' }, { der: 'Venta' }, { der: 'Coste' }, { der: 'Comisión' }, { der: 'Resultado' }], d.ventas.map((v) => h('tr', {}, td(v.simbolo), td(v.compra_fecha ? fecha(v.compra_fecha) : '–'), td(fecha(v.fecha)), tdr(num(v.unidades, 8)), tdr(eur(v.venta)), tdr(eur(v.compra)), tdr(eur(v.comision)), tdr(dinero(v.resultado))))))));
+      tabla(['Activo', 'Comprado', 'Vendido', { der: 'Unidades' }, { der: 'Venta' }, { der: 'Coste' }, { der: 'Comisión' }, { der: 'Resultado' }], d.ventas.map((v) => h('tr', {}, td(v.simbolo), td(v.compra_fecha ? fecha(v.compra_fecha) : '–'), td(fecha(v.fecha)), tdr(num(v.unidades, 8)), tdr(eur(v.venta)), tdr(eur(v.compra)), tdr(eur(v.comision)), tdr(dinero(v.resultado)))), { class: 'fichas par' }))));
 }
 
 function descargar(d) {
@@ -49,7 +49,5 @@ function descargar(d) {
   const filas = [['Activo', 'Tipo', 'Fecha de compra', 'Fecha de venta', 'Unidades', 'Valor de venta', 'Valor de compra', 'Comisión', 'Resultado'],
     ...d.ventas.map((v) => [v.simbolo, d.nombres[v.producto], v.compra_fecha || '', v.fecha, String(v.unidades).replace('.', ','), n(v.venta), n(v.compra), n(v.comision), n(v.resultado)])];
   const texto = `\ufeff${filas.map((f) => f.map((c) => `"${String(c).replaceAll('"', '""')}"`).join(';')).join('\r\n')}`;
-  const a = h('a', { href: URL.createObjectURL(new Blob([texto], { type: 'text/csv' })), download: `ventas-${d.anio}.csv` });
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  entregar(`ventas-${d.anio}.csv`, texto, 'text/csv');
 }

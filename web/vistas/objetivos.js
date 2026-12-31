@@ -75,4 +75,4 @@ function editar(E, d, o, recargar) {
 }
 
 /** Tabla fija para los informes. */
-export const tablaObjetivos = (lista) => tabla(['Objetivo', 'Para', { der: 'Tienes' }, { der: 'Necesitas' }, 'Cómo vas'], lista.map((o) => h('tr', {}, td(o.nombre), td(fecha(o.fecha)), tdr(eur(o.ahorrado)), tdr(eur(o.importe)), td(veredicto(o)))));
+export const tablaObjetivos = (lista) => tabla(['Objetivo', 'Para', { der: 'Tienes' }, { der: 'Necesitas' }, 'Cómo vas'], lista.map((o) => h('tr', {}, td(o.nombre), td(fecha(o.fecha)), tdr(eur(o.ahorrado)), tdr(eur(o.importe)), td(veredicto(o)))), { class: 'fichas' });

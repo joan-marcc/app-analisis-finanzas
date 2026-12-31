@@ -191,6 +191,8 @@ export function cascada({ inicial, final, pasos, nombres, alto = 290, que = 'Pat
     const y = (v) => m.a + (hi - v) / (hi - lo) * (alto - m.a - m.b);
     ejes(svg, w, m, alto, vs, y);
     const banda = (w - m.i) / barras.length, g = Math.min(24, banda * 0.5);
+    // En el móvil, con muchas barras, las etiquetas se pisarían: letra menor y sin el símbolo
+    const justo = banda < 58, letra = justo ? { style: 'font-size: 10.5px' } : {}, corto = (v) => (justo ? eur0(v).replace(/\s€$/, '') : eur0(v));
     barras.forEach((b, i) => {
       const cx = m.i + banda * (i + 0.5);
       if (i) svg.append(s('line', { x1: cx - banda + g / 2, x2: cx - g / 2, y1: y(b.total ? barras[i - 1].a : b.de), y2: y(b.total ? barras[i - 1].a : b.de), stroke: 'var(--eje)' }));
@@ -198,13 +200,13 @@ export function cascada({ inicial, final, pasos, nombres, alto = 290, que = 'Pat
       const v = b.total ? b.a : b.valor;
       const col = s('g', { class: 'col' }, s('rect', { class: 'zona', x: cx - banda / 2, y: m.a - 16, width: banda, height: alto - m.a - m.b + 16 }), columna(cx - g / 2, y(b.de), y(b.a), g, color));
       conGlobo(col, b.nombre, [{ nombre: b.total ? que : 'Cambio', valor: (b.total || v < 0 ? '' : '+') + eur(v), color }]);
-      svg.append(col, s('text', { x: cx, y: Math.min(y(b.de), y(b.a)) - 7, 'text-anchor': 'middle', class: 'fuerte', stroke: 'var(--papel)', 'stroke-width': 4, 'paint-order': 'stroke', 'pointer-events': 'none' }, (b.total || v < 0 ? '' : '+') + eur0(v)));
+      svg.append(col, s('text', { x: cx, y: Math.min(y(b.de), y(b.a)) - 7, 'text-anchor': 'middle', class: 'fuerte', stroke: 'var(--papel)', 'stroke-width': 4, 'paint-order': 'stroke', 'pointer-events': 'none', ...letra }, (b.total || v < 0 ? '' : '+') + corto(v)));
       // Etiqueta en varias líneas según el ancho disponible
-      const cabe = Math.max(6, Math.floor(banda / 6.3)), lineas = [''];
+      const cabe = Math.max(6, Math.floor(banda / (justo ? 5.5 : 6.3))), lineas = [''];
       for (const p of b.nombre.split(' ')) {
         if (lineas.at(-1) && (lineas.at(-1) + ' ' + p).length > cabe) lineas.push(p); else lineas[lineas.length - 1] = `${lineas.at(-1)} ${p}`.trim();
       }
-      lineas.slice(0, 3).forEach((t, k) => svg.append(s('text', { x: cx, y: alto - m.b + 16 + k * 14, 'text-anchor': 'middle' }, t)));
+      lineas.slice(0, 3).forEach((t, k) => svg.append(s('text', { x: cx, y: alto - m.b + 16 + k * 14, 'text-anchor': 'middle', ...letra }, t)));
     });
   };
   return lienzo(alto, dibujar, null, verDatos(['Concepto', { der: 'Importe' }], barras.map((b) => h('tr', {}, td(b.nombre), tdr(eur(b.total ? b.a : b.valor))))));

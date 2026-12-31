@@ -1,5 +1,5 @@
 // Arranque, navegación, periodo e importación.
-import { h, pedir, enviar, subir, avisar, intentar, segmentado, dialogo, eur, fecha, mesLargo, plural, MESES } from './util.js';
+import { h, pedir, enviar, subir, avisar, intentar, segmentado, dialogo, eur, fecha, mesLargo, plural, MESES, MOVIL } from './util.js';
 import { ocultarGlobo } from './graficos.js';
 import resumen from './vistas/resumen.js';
 import aclarar from './vistas/aclarar.js';
@@ -12,6 +12,7 @@ import informes from './vistas/informes.js';
 import movimientos from './vistas/movimientos.js';
 import ajustes from './vistas/ajustes.js';
 import bienvenida from './vistas/bienvenida.js';
+import { asegurar } from './vistas/movil.js';
 
 const VISTAS = {
   resumen: ['Resumen', resumen], estado: ['Estado financiero', estado], gastos: ['Gastos', gastos],
@@ -73,8 +74,30 @@ function lateral(activa) {
       ...['resumen', 'estado', 'gastos', 'inversiones', 'plan', 'patrimonio', 'informes'].map(enlace), h('hr'),
       ...['movimientos', 'aclarar', 'ajustes'].map(enlace)]),
     h('div.fin', {}, h('button.boton', { type: 'button', onclick: elegir }, 'Subir extracto')));
+  // En pantallas estrechas, lo de cada día abajo, al alcance del pulgar, y el resto en «Más»
+  const dia = ['resumen', 'gastos', 'movimientos', 'aclarar'], otras = Object.keys(VISTAS).filter((id) => !dia.includes(id));
+  const boton = (id, texto) => h('a', { href: `#/${id}`, 'aria-current': id === activa ? 'page' : null }, icono(id), h('span', {}, texto), id === 'aclarar' && E.revisar > 0 && h('span.cuenta', {}, E.revisar));
+  const mas = () => dialogo({ titulo: E.ajustes.nombre || 'Yo, S.A.' }, (cerrar) => [
+    !E.vacio && h('p.suave.peq', {}, `Datos hasta el ${fecha(E.fin)}`),
+    h('div.hoja-l', {}, otras.map((id) => h('a', { href: `#/${id}`, 'aria-current': id === activa ? 'page' : null, onclick: () => id === activa && cerrar() }, VISTAS[id][0]))),
+    h('button.boton.pri', { type: 'button', onclick: () => { cerrar(); elegir(); } }, 'Subir extracto')]).classList.add('hoja');
+  const abajo = document.getElementById('abajo');
+  abajo.hidden = E.vacio;
+  abajo.replaceChildren(...dia.map((id) => boton(id, id === 'aclarar' ? 'Aclarar' : VISTAS[id][0])),
+    h('button', { type: 'button', 'aria-haspopup': 'dialog', 'aria-current': otras.includes(activa) ? 'page' : null, onclick: mas }, icono('mas'), h('span', {}, 'Más')));
 }
-const cabecera = (texto, { conPeriodo = false, dcha } = {}) => h('div.cabecera', {}, h('h1', {}, texto), h('div.dcha', {}, dcha, conPeriodo && controlPeriodo()));
+const TRAZOS = {
+  resumen: 'M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1z', gastos: 'M5 20V11M12 20V4M19 20v-6',
+  movimientos: 'M4 8h14M14.5 4.5 18 8l-3.500 3.500M20 16H6M9.500 12.500 6 16l3.500 3.500', aclarar: 'M12 20.500a8.500 8.500 0 1 1 0-17 8.500 8.500 0 0 1 0 17zM9.700 9.700c0-1.400 1-2.200 2.300-2.200s2.300.8 2.300 2c0 1.700-2.300 1.900-2.300 3.700M12 16.300v.1',
+  mas: 'M4 7h16M4 12h16M4 17h16',
+};
+function icono(id) {
+  const NS = 'http://www.w3.org/2000/svg', e = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
+  e.setAttribute('viewBox', '0 0 24 24'); e.setAttribute('aria-hidden', 'true'); p.setAttribute('d', TRAZOS[id]);
+  e.append(p);
+  return e;
+}
+const cabecera = (texto, { conPeriodo = false, dcha } = {}) => h('div.cabecera', {}, h('h1', {}, texto), !E.vacio && h('button.boton.estrecho', { type: 'button', onclick: elegir }, 'Subir'), (dcha || conPeriodo) && h('div.dcha', {}, dcha, conPeriodo && controlPeriodo()));
 
 async function pintar({ mantener = false } = {}) {
   const mio = ++turno;
@@ -95,6 +118,8 @@ async function pintar({ mantener = false } = {}) {
     if (mio !== turno) return;
     principal.replaceChildren(...[contenido].flat().filter(Boolean));
     scrollTo(0, mantener ? y : 0);
+    const fila = principal.querySelector('.pestanas'), actual = fila?.querySelector('[aria-current]');
+    if (actual) fila.scrollLeft = actual.offsetLeft - (fila.clientWidth - actual.offsetWidth) / 2;      // en el móvil las pestañas se deslizan
     if (olvidado) { recuperar(olvidado); olvidado = null; }
   } catch (e) {
     if (mio !== turno) return;
@@ -111,6 +136,7 @@ function elegir() { entrada.value = ''; entrada.click(); }
 entrada.addEventListener('change', () => importar([...entrada.files]));
 
 async function importar(archivos) {
+  if (MOVIL) asegurar();
   let extracto = null, mi = false;
   // Revolut primero: MyInvestor necesita sus fechas para emparejar los traspasos
   const orden = [...archivos].sort((a, b) => /consolidated/i.test(b.name) - /consolidated/i.test(a.name));

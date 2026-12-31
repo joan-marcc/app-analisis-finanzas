@@ -63,5 +63,5 @@ export default function rapido(E, d, recargar) {
       h('div.respuestas', {}, opciones.map((o, i) => h('button.boton', { type: 'button', clase: o.sug ? 'sug' : '', onclick: o.hacer }, i < 9 && h('kbd', {}, i + 1), h('span', {}, o.texto)))),
       n > 0 && !comercio && h('label.marca-c', {}, otras, h('span', {}, persona && m.clase !== 'propia' ? `Lo mismo para ${n === 1 ? 'el otro pago' : `los otros ${n} pagos`} de «${m.nombre}»` : `Lo mismo para ${n === 1 ? 'la otra' : `las otras ${n}`} de ${eur(m.importe)}`)),
       comercio && h('p.suave.peq', {}, 'Se recordará para todas las compras en este sitio.'),
-      h('p', {}, h('button.enlace', { type: 'button', onclick: saltar }, 'Dejar para luego'), h('span.suave.peq', {}, '  También puedes usar los números del teclado, y la flecha → para saltar.'))));
+      h('p', {}, h('button.enlace', { type: 'button', onclick: saltar }, 'Dejar para luego'), h('span.suave.peq.con-teclado', {}, '  También puedes usar los números del teclado, y la flecha → para saltar.'))));
 }

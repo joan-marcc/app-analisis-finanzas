@@ -7,7 +7,7 @@ const ES_ISIN = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
 export const comoSubir = () => h('ol.pasos', {},
   h('li', {}, h('span', {}, h('strong', {}, 'Los movimientos de la cuenta. '), 'En MyInvestor, entra en tu cuenta y descarga los movimientos en CSV, o en «Ver más información», «Documentación», el «Resumen de movimientos» en Excel. Con esto se emparejan los traspasos con Revolut.')),
   h('li', {}, h('span', {}, h('strong', {}, 'El valor de cada fondo. '), 'En cada fondo, descarga «Plusvalías y minusvalías». No le cambies el nombre: lleva el código del fondo.')),
-  h('li', {}, h('span', {}, 'Suéltalos aquí todos juntos, en cualquier orden. Repítelo cuando quieras actualizar el valor.')));
+  h('li', {}, h('span', {}, 'Súbelos todos juntos, en cualquier orden. Repítelo cuando quieras actualizar el valor.')));
 
 export function fondos(E, d, recargar) {
   const lista = d.fondos.filter((f) => !f.baja || f.valor);
@@ -23,7 +23,7 @@ export function fondos(E, d, recargar) {
     ...lista.map((f) => h('tr', {}, td(recargar ? h('button.enlace', { type: 'button', onclick: () => editar(E, f, recargar) }, nombre(f)) : nombre(f),
       h('span.suave.peq', { estilo: { display: 'block' } }, [ES_ISIN.test(f.id) && f.nombre && f.id, f.participaciones && `${num(f.participaciones, 4)} participaciones`, f.en_curso > 0 && `${eur(f.en_curso)} en curso`].filter(Boolean).join(', '))),
     tdr(eur(f.puesto)), tdr(eur(f.valor)), tdr(h('span.n', { clase: f.valor < f.puesto ? 'neg' : '' }, f.valorado ? signo(f.valor - f.puesto) : '–')), tdr(f.valorado ? fecha(f.valorado) : h('span.suave', {}, 'sin valor, cuenta lo aportado')))),
-    lista.length > 1 && h('tr.total', {}, td('Total'), tdr(eur(puesto)), tdr(eur(valor)), tdr(signo(valor - puesto)), td())]),
+    lista.length > 1 && h('tr.total', {}, td('Total'), tdr(eur(puesto)), tdr(eur(valor)), tdr(signo(valor - puesto)), td())], { class: 'fichas par' }),
   h('div.dos', { estilo: { marginTop: '26px' } },
     h('div', {}, h('h3', { estilo: { marginBottom: '8px' } }, 'Lo que vale frente a lo que has puesto'), barras(cuentan.map((f) => ({ nombre: nombre(f), valor: f.valor, marca: f.puesto })), { marca: 'Has puesto', valor: 'Vale', etiqueta: 'Valor de cada fondo' })),
     h('div', {}, h('h3', { estilo: { marginBottom: '8px' } }, 'Tus aportaciones'), aportaciones(cuentan))));

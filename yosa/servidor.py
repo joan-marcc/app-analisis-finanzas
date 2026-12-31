@@ -55,6 +55,7 @@ class Api:
         self.con = con
         self.fuera = fuera          # suelta la aplicación mientras se espera a internet
         self.vigilante = None
+        self.movil = False
 
     # ---------------------------------------------------------- lectura
 
@@ -101,6 +102,12 @@ class Api:
     def get_calidad(self, q):
         L = Libro(self.con)
         return {**calidad(L), "sin_opinion": len(gemini.sin_opinion(self.con))}
+
+    def get_informe(self, q):
+        html = informes.leer(q.get("archivo") or "")
+        if html is None:
+            raise Aviso("Ese informe ya no está.")
+        return {"html": html.decode("utf-8")}
 
     def get_prevision(self, q):
         return prevision.prevision(Libro(self.con), max(3, min(36, int(q.get("meses") or 12))))
@@ -362,6 +369,10 @@ class Api:
 
     def post_copia_ahora(self, d):
         copias.hacer(self.con)
+
+    def post_copia_fuera(self, d):
+        """En el móvil, apunta que acabas de guardar una copia fuera de la aplicación."""
+        bd.guardar_ajuste(self.con, "copia_fuera", dt.date.today().isoformat())
 
     def _configurar(self, doc):
         for k, v in doc.get("ajustes", {}).items():
@@ -747,6 +758,36 @@ class Api:
                 self.con.execute(f"DELETE FROM {t}")
 
 
+def atender(api, metodo, ruta, consulta="", cuerpo=b"", cabeceras=None):
+    """Una petición a la aplicación, llegue por el servidor o desde dentro del móvil. Devuelve (código, respuesta)."""
+    f, con = getattr(api, f"{metodo.lower()}_{ruta.replace('/', '_')}", None), api.con
+    if not f:
+        return 404, {"error": "No existe."}
+    try:
+        if metodo == "GET":
+            r = f({k: v[0] for k, v in parse_qs(consulta).items()})
+        elif ruta == "importar":
+            c = cabeceras or {}
+            r = f(cuerpo, unquote(c.get("X-Archivo") or "extracto.csv"), c.get("X-Fecha"), c.get("X-Banco"))
+        else:
+            r = f(json.loads(cuerpo or b"{}"))
+        con.commit()
+        if metodo == "POST" and api.vigilante:
+            api.vigilante.cambio()
+        return 200, r if r is not None else {"ok": True}
+    except (Aviso, ExtractoNoValido, gemini.ErrorGemini, copias.ErrorCopia) as e:
+        con.rollback()
+        return 400, {"error": str(e)}
+    except (KeyError, TypeError, ValueError) as e:
+        con.rollback()
+        traceback.print_exc()
+        return 400, {"error": f"No he podido procesar los datos ({type(e).__name__})."}
+    except Exception:
+        con.rollback()
+        traceback.print_exc()
+        return 500, {"error": "Algo ha fallado. " + ("Cierra la aplicación y vuelve a abrirla." if api.movil else "Mira la ventana negra para ver el detalle.")}
+
+
 class Peticion(BaseHTTPRequestHandler):
     api = None
     cerrojo = threading.Lock()
@@ -784,40 +825,20 @@ class Peticion(BaseHTTPRequestHandler):
         origen = self.headers.get("Origin")
         return not origen or origen in (f"http://127.0.0.1:{puerto}", f"http://localhost:{puerto}")
 
-    def _ejecutar(self, funcion, *args, extra=()):
+    def _atender(self, ruta, *args, extra=()):
         with self.cerrojo:
-            con = self.api.con
-            try:
-                r = funcion(*args)
-                con.commit()
-                if self.command == "POST" and self.api.vigilante:
-                    self.api.vigilante.cambio()
-                self._json(200, r if r is not None else {"ok": True}, extra)
-            except (Aviso, ExtractoNoValido, gemini.ErrorGemini, copias.ErrorCopia) as e:
-                con.rollback()
-                self._json(400, {"error": str(e)})
-            except (KeyError, TypeError, ValueError) as e:
-                con.rollback()
-                traceback.print_exc()
-                self._json(400, {"error": f"No he podido procesar los datos ({type(e).__name__})."})
-            except Exception:
-                con.rollback()
-                traceback.print_exc()
-                self._json(500, {"error": "Algo ha fallado. Mira la ventana negra para ver el detalle."})
+            estado, r = atender(self.api, self.command, ruta, *args)
+        self._json(estado, r, extra if estado == 200 else ())
 
     def do_GET(self):
         url = urlparse(self.path)
         if not self._local():
             return self._json(403, {"error": "Acceso no permitido."})
         if url.path.startswith("/api/"):
-            f = getattr(self.api, "get_" + url.path[5:].replace("/", "_"), None)
-            if not f:
-                return self._json(404, {"error": "No existe."})
-            q = {k: v[0] for k, v in parse_qs(url.query).items()}
             extra = ()
             if url.path == "/api/copia":
                 extra = [("Content-Disposition", f'attachment; filename="yosa-copia-{dt.date.today()}.json"')]
-            return self._ejecutar(f, q, extra=extra)
+            return self._atender(url.path[5:], url.query, extra=extra)
         if url.path.startswith("/informes/"):
             return self._informe(unquote(url.path[10:]))
         ruta = (WEB / (unquote(url.path).lstrip("/") or "index.html")).resolve()
@@ -831,10 +852,10 @@ class Peticion(BaseHTTPRequestHandler):
 
     def _informe(self, archivo):
         """Un informe guardado. Se abre aislado: sin scripts ni acceso a la aplicación."""
-        ruta = informes.carpeta() / archivo
-        if not informes.ARCHIVO.match(archivo) or not ruta.is_file():
+        html = informes.leer(archivo)
+        if html is None:
             return self._responder(404, "Ese informe ya no está.".encode(), "text/plain; charset=utf-8")
-        self._responder(200, ruta.read_bytes(), "text/html; charset=utf-8", csp=(
+        self._responder(200, html, "text/html; charset=utf-8", csp=(
             "sandbox allow-modals; default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; frame-ancestors 'none'"))
 
     def do_POST(self):
@@ -847,17 +868,9 @@ class Peticion(BaseHTTPRequestHandler):
             return self._json(413, {"error": "El archivo es demasiado grande."})
         cuerpo = self.rfile.read(largo)
         ruta = urlparse(self.path).path
-        f = getattr(self.api, "post_" + ruta.removeprefix("/api/").replace("/", "_"), None) if ruta.startswith("/api/") else None
-        if not f:
+        if not ruta.startswith("/api/"):
             return self._json(404, {"error": "No existe."})
-        if ruta == "/api/importar":
-            return self._ejecutar(f, cuerpo, unquote(self.headers.get("X-Archivo") or "extracto.csv"),
-                                  self.headers.get("X-Fecha"), self.headers.get("X-Banco"))
-        try:
-            datos = json.loads(cuerpo or b"{}")
-        except ValueError:
-            return self._json(400, {"error": "Petición mal formada."})
-        self._ejecutar(f, datos)
+        self._atender(ruta[5:], "", cuerpo, self.headers)
 
 
 class Servidor(ThreadingHTTPServer):
@@ -882,14 +895,20 @@ def crear(puerto, con=None, copiar=True):
     api = Api(con, fuera)
     srv = Servidor(("127.0.0.1", puerto), type("P", (Peticion,), {"api": api, "cerrojo": cerrojo}))
     srv.vigilante = api.vigilante = copias.Vigilante(con, cerrojo) if copiar else None
-    if bd.ajustes(con)["version"] != VERSION:
-        if copiar:
-            try:
-                copias.hacer(con, "antes-de-actualizar")
-            except copias.ErrorCopia as e:
-                api.vigilante.error = str(e)
-        poner_al_dia(con, VERSION)
-        con.commit()
+    actualizar(con, api.vigilante)
     if copiar:
         api.vigilante.ahora()
     return srv
+
+
+def actualizar(con, vigilante=None):
+    """Al abrir una versión nueva: copia de seguridad y datos puestos al día."""
+    if bd.ajustes(con)["version"] == VERSION:
+        return
+    if vigilante:
+        try:
+            copias.hacer(con, "antes-de-actualizar")
+        except copias.ErrorCopia as e:
+            vigilante.error = str(e)
+    poner_al_dia(con, VERSION)
+    con.commit()

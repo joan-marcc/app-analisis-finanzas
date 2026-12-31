@@ -86,7 +86,7 @@ function anuales(E, p, recargar) {
     !lista.length ? h('p.vacio', {}, 'Añade tu primer pago anual, como el seguro de la moto.') : [
       tabla(['Pago', { der: 'Próximo' }, { der: 'Importe' }, { der: 'Al mes' }, { der: 'De tu sueldo' }, { der: 'Al año' }], [
         ...lista.map((c) => h('tr', {}, td(h('button.enlace', { type: 'button', onclick: () => editarPago(E, c, recargar) }, c.nombre), h('span.suave.peq', { estilo: { display: 'block' } }, `${nombreCat(E, c.cat)}, ${cadaCuanto(c.meses)}`)), tdr(pago(c)), tdr(eur(c.importe)), tdr(eur(c.mensual)), tdr(ing ? pct(c.mensual / ing, 1) : '–'), tdr(eur(c.anual)))),
-        h('tr.total', {}, td('Total'), td(), td(), tdr(eur(anual / 12)), tdr(ing ? pct(anual / 12 / ing, 1) : '–'), tdr(eur(anual)))]),
+        h('tr.total', {}, td('Total'), td(), td(), tdr(eur(anual / 12)), tdr(ing ? pct(anual / 12 / ing, 1) : '–'), tdr(eur(anual)))], { class: 'fichas par' }),
       lejanos.length > 0 && h('div.dos.a', { estilo: { marginTop: '28px' } },
         h('div', {}, h('p.suave', {}, 'Aparta cada mes'), h('p.grande', {}, eur(p.cuota)),
           p.falta_ya > 0 && h('p.neg', {}, `Además te faltan ${eur(p.falta_ya)} para el pago de este mes.`),
@@ -134,5 +134,5 @@ function presupuesto(p, recargar) {
     h('span.suave.peq', {}, `Datos hasta el día ${b.dia} de ${b.dias}`)),
   h('div.leyenda', {}, h('span', {}, h('i.mues', { estilo: { background: 'var(--s1)' } }), 'Gastado'), h('span', {}, h('i.rayita'), 'Tu media'), h('span', {}, h('i.rayita.lim'), 'Tu límite')),
   tabla(['Categoría', { der: 'Gastado' }, 'Frente a lo normal', { der: 'Límite al mes' }, { der: 'Tu media' }], [...b.filas.map(fila),
-    h('tr.total', {}, td('Total'), tdr(eur(total)), td(), tdr(limite ? eur(limite) : '–'), tdr(eur(b.filas.reduce((t, f) => t + (f.media || 0), 0))))]));
+    h('tr.total', {}, td('Total'), tdr(eur(total)), td(), tdr(limite ? eur(limite) : '–'), tdr(eur(b.filas.reduce((t, f) => t + (f.media || 0), 0))))], { class: 'fichas' }));
 }

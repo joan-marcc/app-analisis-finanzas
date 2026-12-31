@@ -2,7 +2,7 @@
 
 Tus finanzas personales llevadas como las de una empresa. Subes tus extractos de Revolut y MyInvestor y obtienes tu cuenta de resultados, tu balance, tu flujo de caja y un análisis crítico de tus gastos.
 
-Funciona solo en tu ordenador. No hay servidores, cuentas ni librerías que instalar aparte de Python.
+Funciona en tu ordenador y, por separado, en tu móvil. Tus datos se quedan en cada aparato: no hay servidores ni cuentas.
 
 ## Ponerla en marcha (Windows)
 
@@ -30,6 +30,30 @@ Si el extracto normal de la cuenta («Account statement», en CSV o Excel) dice 
 | Órdenes o consulta de operaciones (opcional) | Une el nombre de cada fondo con su código |
 
 El «Extracto de cuenta» es un PDF y no sirve. Estos formatos están comprobados con archivos de ejemplo públicos: si uno tuyo no entra, la aplicación lo dice y no guarda nada.
+
+## En el móvil
+
+Es la misma aplicación, entera dentro del teléfono: no necesita el ordenador encendido y, después de la primera vez, tampoco conexión. Móvil y ordenador no se sincronizan: subes el extracto en cada uno.
+
+### Publicarla (una sola vez)
+
+El móvil tiene que abrirla desde una dirección web. Ahí solo está el programa, nunca tus datos. Hay dos formas:
+
+- **GitHub Pages.** En **Settings, Pages, Source**, elige **GitHub Actions**. Con la cuenta gratuita de GitHub el repositorio tiene que ser público; con GitHub Pro puede ser privado. Después, en **Actions, Versión para el móvil**, pulsa **Run workflow**. La dirección será `https://TU-USUARIO.github.io/NOMBRE-DEL-REPOSITORIO/`.
+- **Cloudflare Pages**, si quieres que el repositorio siga siendo privado. Crea una cuenta gratuita, conecta el repositorio y pon `python movil/construir.py` como orden de montaje y `movil/web` como carpeta de salida.
+
+Desde entonces, cada cambio en `main` se publica solo y el móvil ofrece actualizarse.
+
+### Instalarla
+
+Hazlo **antes** de subir nada.
+
+- **iPhone** (iOS 17.5 o posterior): abre la dirección en Safari, pulsa **Compartir** y **Añadir a pantalla de inicio**.
+- **Android**: ábrela en Chrome y, en el menú, elige **Añadir a pantalla de inicio**.
+
+Ábrela desde el icono y sube tu extracto. Si ya la usas en el ordenador, sube en su lugar una copia de seguridad (**Ajustes, Datos y copias, Descargar copia**) y tendrás todo lo que ya habías aclarado.
+
+Los datos están solo en el teléfono: si lo pierdes o quitas la aplicación, se van con él. Cada mes te recuerda guardar una copia fuera, en **Ajustes, Datos y copias**.
 
 ## Qué hay en cada pantalla
 
@@ -85,9 +109,11 @@ Crea una clave en [Google AI Studio](https://aistudio.google.com/apikey) y péga
 
 ## Tus datos
 
-Todo está en la carpeta `datos/`: la base de datos, tus informes y una copia de cada extracto. Git la ignora, así que nunca se sube a GitHub, y también ignora cualquier `.csv`, `.xls` o `.xlsx`. La clave de Gemini se guarda ahí mismo sin cifrar.
+En el ordenador, todo está en la carpeta `datos/`: la base de datos, tus informes y una copia de cada extracto. Git la ignora, así que nunca se sube a GitHub, y también ignora cualquier `.csv`, `.xls` o `.xlsx`. La clave de Gemini se guarda ahí mismo sin cifrar.
 
-La copia de seguridad se hace sola unos segundos después de cada cambio en `Yo SA - copias`, dentro de tu carpeta de usuario. No va a Documentos porque Windows suele subirla a OneDrive. En **Ajustes, Datos y copias** puedes cambiar la carpeta y volver a una copia anterior. Se guardan las 30 últimas y una de cada mes.
+En el móvil están en el almacén del navegador, dentro del teléfono. Solo puede leerlos la propia aplicación.
+
+En el ordenador, la copia de seguridad se hace sola unos segundos después de cada cambio en `Yo SA - copias`, dentro de tu carpeta de usuario. No va a Documentos porque Windows suele subirla a OneDrive. En **Ajustes, Datos y copias** puedes cambiar la carpeta y volver a una copia anterior. Se guardan las 30 últimas y una de cada mes.
 
 ### Quitar datos
 
@@ -111,6 +137,14 @@ Python sin dependencias (`http.server` y `sqlite3`) y JavaScript sin compilació
 python -m unittest
 ```
 
+La versión del móvil se monta y se prueba con:
+
+```
+python movil/construir.py
+node movil/prueba.mjs
+python -m http.server --directory movil/web
+```
+
 | Archivo | Contenido |
 | --- | --- |
 | `yosa/extracto.py`, `yosa/myinvestor.py` | Leen los archivos de Revolut y de MyInvestor |
@@ -122,3 +156,4 @@ python -m unittest
 | `yosa/informes.py`, `yosa/copias.py` | Informes guardados y copias de seguridad |
 | `yosa/servidor.py` | Servidor local |
 | `web/` | Interfaz |
+| `movil/`, `yosa/movil.py` | Versión para el móvil: el mismo motor con Python en el navegador ([Pyodide](https://pyodide.org)) |

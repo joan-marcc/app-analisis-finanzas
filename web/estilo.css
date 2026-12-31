@@ -327,21 +327,106 @@ dialog.caja { border-radius: 12px; width: min(520px, calc(100vw - 32px)); max-he
 @media (max-width: 1080px) {
   .dos, .dos.a, .dos.prev, .heroe { grid-template-columns: minmax(0, 1fr) }
 }
+/* --- pantallas estrechas: secciones abajo, tablas como fichas --- */
+.abajo, .estrecho { display: none }
+.arranque { min-height: 80vh; min-height: 80dvh; display: grid; gap: 14px; align-content: center; justify-items: center; text-align: center; grid-column: 1 / -1 }
+.arranque p { color: var(--tinta-2); max-width: 34ch }
+.zona-s.izq { justify-items: stretch; text-align: left; padding: 24px 22px; border-style: solid }
+.zona-s.izq .boton { justify-self: start }
+.hoja-informe { width: 100%; height: calc(100vh - 170px); height: calc(100dvh - 170px); border: 1px solid var(--raya); border-radius: var(--radio); background: #fff }
 @media (max-width: 760px) {
-  body { display: block }
-  .lateral { position: static; height: auto; padding: 14px; flex-flow: row wrap; gap: 2px }
-  .lateral .marca { width: 100% }
-  .lateral .ejercicio, .lateral hr { display: none }
-  .lateral .fin { padding-top: 8px; width: 100% }
+  body { display: block; -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100% }
+  .lateral { display: none }
+  main { padding: calc(18px + env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) calc(96px + env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)) }
+  .abajo {
+    position: fixed; inset: auto 0 0; z-index: 40; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+    background: var(--papel); border-top: 1px solid var(--raya); padding: 4px 6px env(safe-area-inset-bottom);
+  }
+  .abajo > * { position: relative; display: grid; justify-items: center; align-content: center; gap: 2px; min-height: 54px; border: 0; background: none; color: var(--tinta-2); font-size: 11.5px; font-weight: 600; text-decoration: none; cursor: pointer }
+  .abajo [aria-current] { color: var(--azul) }
+  .abajo svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+  .abajo .cuenta { position: absolute; top: 3px; left: calc(50% + 5px); background: #ffd44d; color: #14161f; border-radius: 20px; font-size: 11px; font-weight: 700; padding: 0 5px; line-height: 16px; box-shadow: 0 0 0 2px var(--papel) }
+  .estrecho { display: inline-flex }
+  .cabecera { gap: 12px; margin-bottom: 20px }
+  .cabecera .dcha { width: 100%; justify-content: space-between }
+  h1 { font-size: 28px }
+  .paso b { min-width: 74px }
+  .segm { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none }
+  .segm button { padding: 0 10px; font-size: 13.5px; flex: none }
+  .filtros select { flex: 1 1 100% }
+  /* Tres cifras y el nombre tienen que caber sin deslizar */
+  table { font-size: 14px }
+  th, td { padding-inline: 5px }
+  td.der { font-size: 13.5px }
+  tr.total td { font-size: 14px }
+  .pila, .dos { gap: 32px }
   .cifras { grid-template-columns: 1fr 1fr }
   .cifras > div:nth-child(3) { border-left: 0; padding-left: 0 }
-  .respuestas, .fila-c, .aclara, .fila-q, .form .par { grid-template-columns: minmax(0, 1fr) }
-  .pestanas { gap: 0 18px }
-  #avisos { left: 50%; transform: translateX(-50%) }
+  .cifras > div { padding: 12px 14px 14px }
+  .cifras dd { font-size: 23px }
+  .respuestas, .fila-c, .aclara, .fila-q { grid-template-columns: minmax(0, 1fr) }
+  .form .par { grid-template-columns: minmax(0, 1fr) }
+  .dichos { font-size: 17px }
+  .grande { font-size: clamp(38px, 12vw, 52px) }
+  /* Una sola línea de pestañas, que se desliza */
+  .pestanas { position: relative; gap: 0 20px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: -18px; padding-inline: 18px }
+  .pestanas a { white-space: nowrap; flex: none; padding: 9px 0 11px; margin-bottom: 0 }
+  #avisos { left: 50%; transform: translateX(-50%); bottom: calc(74px + env(safe-area-inset-bottom)); width: calc(100vw - 28px) }
+  .aviso { max-width: 100% }
+  .barra-sel { bottom: calc(58px + env(safe-area-inset-bottom)) }
+  .barra-sel select, .barra-sel input:not([type=checkbox]) { width: 100% }
+  dialog.panel { width: 100vw; height: 100dvh }
+  .d-cuerpo { padding: 20px 18px calc(24px + env(safe-area-inset-bottom)) }
+  dialog.panel .d-cuerpo { padding-top: calc(16px + env(safe-area-inset-top)) }
+  dialog.hoja { margin: auto 0 0; width: 100vw; max-width: none; border-radius: 16px 16px 0 0 }
+  .hoja-l { display: grid }
+  .hoja-l a { display: flex; align-items: center; min-height: 50px; font-size: 17px; font-weight: 600; color: var(--tinta); text-decoration: none; border-bottom: 1px solid var(--raya) }
+  .hoja-l a[aria-current] { color: var(--azul) }
+  .hoja .boton { min-height: 48px }
+
+  table.fichas, table.fichas tbody { display: block }
+  table.fichas thead { display: none }
+  table.fichas tr { display: grid; gap: 3px 22px; padding: 13px 0; border-bottom: 1px solid var(--raya) }
+  table.fichas.par tr { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  table.fichas td { display: flex; justify-content: space-between; align-items: center; gap: 4px 12px; padding: 2px 0; border: 0; text-align: left; font-size: 14.5px; font-weight: 400; width: auto !important }
+  table.fichas td[data-t]::before { content: attr(data-t); color: var(--tinta-2); font-size: 13.5px; flex: none }
+  table.fichas td:first-child { grid-column: 1 / -1; display: block; font-size: 16px; font-weight: 600 }
+  table.fichas td:first-child::before { content: none }
+  table.fichas td:not([data-t]), table.fichas td.ancha { grid-column: 1 / -1 }
+  table.fichas td:empty { display: none }
+  table.fichas td .pista, table.fichas td > div:has(.pista) { flex: 1 }
+  table.fichas tr.total { border-bottom: 4px double var(--raya-fuerte) }
+  table.fichas tr.total td { font-weight: 700 }
+
+  table.movs, table.movs tbody { display: block }
+  table.movs thead tr { display: block }
+  table.movs th:not(:first-child) { display: none }
+  table.movs th:first-child { display: flex; gap: 10px; border: 0; padding: 0 0 6px }
+  table.movs th:first-child::after { content: "Seleccionar todos"; font-weight: 500 }
+  table.movs tbody tr { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; grid-template-areas: "c n i" "c k f"; gap: 3px 10px; padding: 11px 0; border-bottom: 1px solid var(--raya); align-items: center }
+  table.movs td { border: 0; padding: 0; width: auto !important }
+  table.movs td:nth-child(1) { grid-area: c; align-self: stretch; display: grid; align-items: center }
+  table.movs td:nth-child(2) { grid-area: f; font-size: 13px; text-align: right }
+  table.movs td:nth-child(3) { grid-area: n }
+  table.movs td:nth-child(3) .enlace { font-size: 15.5px }
+  table.movs td:nth-child(4) { grid-area: k }
+  table.movs td:nth-child(5) { grid-area: i; font-weight: 600 }
+}
+/* Con el dedo: todo más grande, y sin que iPhone amplíe la página al escribir */
+@media (pointer: coarse) {
+  .boton, .paso button { min-height: 42px }
+  .paso button { width: 40px; height: 40px }
+  .segm button { min-height: 38px }
+  .enlace { min-height: 32px }
+  button, a, summary, label { touch-action: manipulation }
+  input:not([type=checkbox], [type=radio], [type=file]), select, textarea { min-height: 44px; font-size: 16px }
+  input[type=checkbox] { width: 21px; height: 21px }
+  .con-teclado, .respuestas kbd { display: none }
+  .ayuda-b { width: 22px; height: 22px }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important } }
 @media print {
-  body { display: block } .lateral, .cabecera .dcha, #avisos, details.datos, .ayuda-b, .boton { display: none !important }
+  body { display: block } .lateral, .abajo, .cabecera .dcha, .estrecho, #avisos, details.datos, .ayuda-b, .boton { display: none !important }
   main { padding: 0; max-width: none }
   .pestanas, details.datos { display: none !important }
   * { print-color-adjust: exact; -webkit-print-color-adjust: exact }

@@ -18,6 +18,12 @@ def carpeta():
     return bd.CARPETA / "informes"
 
 
+def leer(archivo):
+    """El informe guardado, en bytes; None si no está o el nombre no es de un informe."""
+    ruta = carpeta() / archivo
+    return ruta.read_bytes() if ARCHIVO.match(archivo) and ruta.is_file() else None
+
+
 def rango(L, periodo):
     """'2026-11' o '2026' -> (desde, hasta) dentro de los datos; None si no hay."""
     if not re.match(r"^\d{4}(-(0[1-9]|1[0-2]))?$", periodo or ""):

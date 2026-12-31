@@ -1,4 +1,5 @@
-import { h, pedir, eur, eur0, pct, signo, dinero, fecha, fechaCorta, mesCorto, mesEje, mesLargo, titulo, conAyuda, num, plural } from '../util.js';
+import { h, pedir, eur, eur0, pct, signo, dinero, fecha, fechaCorta, mesCorto, mesEje, mesLargo, titulo, conAyuda, num, plural, MOVIL } from '../util.js';
+import { faltaCopia } from './movil.js';
 import { barras, columnas, linea, tramo } from '../graficos.js';
 import { cifras, concentrado, enlaceMov, observaciones, pago, porGrupo, provisional, sinCubrir } from './comun.js';
 import { barra, veredicto } from './objetivos.js';
@@ -15,6 +16,7 @@ function tareas(E, r) {
   if (t.desacuerdos) poner(plural(t.desacuerdos, 'comercio en duda', 'comercios en duda'), 'Gemini no está de acuerdo con su categoría.', 'Revisar', '#/aclarar/calidad');
   else if (t.calidad.por_confirmar) poner(plural(t.calidad.por_confirmar, 'comercio clasificado solo', 'comercios clasificados solos'), 'Nadie ha comprobado aún su categoría.', 'Revisar', '#/aclarar/calidad');
   if (E.sin_cerrar.length) poner(plural(E.sin_cerrar.length, 'mes terminado sin informe', 'meses terminados sin informe'), E.sin_cerrar.length === 1 ? mesLargo(E.sin_cerrar[0]) : null, 'Cerrar', '#/informes/guardados');
+  if (MOVIL && faltaCopia(E)) poner('Guarda una copia fuera del móvil', 'Tus datos solo están aquí.', 'Guardar', '#/ajustes/datos');
   if (E.copia.error) poner('La copia de seguridad ha fallado.', E.copia.error, 'Arreglar', '#/ajustes/datos');
   return lista.length ? h('section', {}, titulo('Lo que tienes pendiente'), h('ul.tareas', {}, lista)) : null;
 }

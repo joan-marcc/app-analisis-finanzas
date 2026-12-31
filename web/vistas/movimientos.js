@@ -65,7 +65,7 @@ export default async function movimientos({ E, q, periodo, cabecera, titulo, rec
     h('div.filtros', {}, texto, cat, bancos.length > 1 && banco, q.desde && chip(`${fecha(q.desde)} a ${fecha(q.hasta > E.fin ? E.fin : q.hasta)}`, ['desde', 'hasta']), q.clave && chip(d.movimientos[0]?.nombre || q.clave, ['clave']),
       q.etiqueta && chip(`#${q.etiqueta}`, ['etiqueta']), q.max && chip(`Menos de ${eur(+q.max)}`, ['max'])),
     h('p.suave', { estilo: { marginBottom: '10px' } }, `${plural(d.movimientos.length, 'movimiento', 'movimientos')}. Entran ${eur(d.entra)} y salen ${eur(-d.sale)}.${d.propio ? ` Aparte, has movido ${eur(d.propio)} entre tus cuentas e inversiones.` : ''}`),
-    d.movimientos.length ? tabla([todas, 'Fecha', 'Movimiento', 'Categoría', { der: 'Importe' }], filas) : h('p.vacio', {}, 'No hay movimientos con estos filtros.'),
+    d.movimientos.length ? tabla([todas, 'Fecha', 'Movimiento', 'Categoría', { der: 'Importe' }], filas, { class: 'movs' }) : h('p.vacio', {}, 'No hay movimientos con estos filtros.'),
     d.movimientos.length > mostradas && h('p', { estilo: { marginTop: '16px' } }, h('button.boton', { type: 'button', onclick: () => { mostradas += PAGINA * 2; recargar(); } }, `Ver más (quedan ${d.movimientos.length - mostradas})`)),
     barra,
   ];

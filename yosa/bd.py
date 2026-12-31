@@ -90,12 +90,13 @@ AJUSTES = {
     "viajes_ignorados": [],
     "objetivos_antes": False,      # llenar los objetivos antes que el fondo de emergencia
     "carpeta_copias": "",          # vacío = la carpeta por defecto (copias.py)
+    "copia_fuera": "",             # móvil: último día que guardaste una copia fuera de la aplicación
     "version": "",                 # última versión que ha abierto estos datos
 }
 
 
 # Ajustes de este ordenador: ni salen en la copia ni los cambia una restauración
-LOCALES = ("gemini_clave", "carpeta_copias")
+LOCALES = ("gemini_clave", "carpeta_copias", "copia_fuera")
 
 
 def abrir(ruta=None):

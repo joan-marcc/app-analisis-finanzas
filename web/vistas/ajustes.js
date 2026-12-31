@@ -1,5 +1,6 @@
-import { h, pedir, enviar, eur, fecha, titulo, tabla, td, tdr, campo, intentar, avisar, aCentimos, aTexto, segmentado, pestanas, selectorCategoria, dialogo, pct, plural } from '../util.js';
+import { h, pedir, enviar, eur, fecha, titulo, tabla, td, tdr, campo, intentar, avisar, aCentimos, aTexto, segmentado, pestanas, selectorCategoria, dialogo, pct, plural, MOVIL } from '../util.js';
 import { comoSubir } from './fondos.js';
+import { copiasMovil } from './movil.js';
 
 const PESTANAS = [['general', 'General'], ['clasificacion', 'Clasificación'], ['datos', 'Datos y copias']];
 
@@ -41,7 +42,7 @@ export default async function ajustes({ E, sub, cabecera, titulo: nombre, recarg
     h('section.bloque', {}, titulo('Extractos subidos', null, h('button.boton', { type: 'button', onclick: elegir }, 'Subir extracto')),
       !E.vacio && h('p', { estilo: { marginBottom: '14px' } }, 'El próximo de Revolut, bájalo desde el ', h('strong', {}, fecha(E.siguiente)), ' o antes. No hace falta borrar nada: los movimientos repetidos no se duplican y conservan lo que hayas decidido.'),
       E.huecos.map(([x, y]) => h('p.nota-c.ojo', { estilo: { marginBottom: '10px' } }, `Faltan los movimientos ${x === y ? `del ${fecha(x)}` : `del ${fecha(x)} al ${fecha(y)}`}. Sube un extracto que cubra esas fechas.`)),
-      E.extractos.length ? tabla(['Archivo', 'Banco', 'Periodo', { der: 'Subido' }], E.extractos.map((x) => h('tr', {}, h('td', { estilo: { overflowWrap: 'anywhere' } }, x.archivo), td(x.banco ? 'MyInvestor' : 'Revolut'), td(x.desde === x.hasta ? fecha(x.desde) : `${fecha(x.desde)} a ${fecha(x.hasta)}`), tdr(fecha(x.importado))))) : h('p.vacio', {}, 'Todavía no has subido ninguno.'),
+      E.extractos.length ? tabla(['Archivo', 'Banco', 'Periodo', { der: 'Subido' }], E.extractos.map((x) => h('tr', {}, h('td', { estilo: { overflowWrap: 'anywhere' } }, x.archivo), td(x.banco ? 'MyInvestor' : 'Revolut'), td(x.desde === x.hasta ? fecha(x.desde) : `${fecha(x.desde)} a ${fecha(x.hasta)}`), tdr(fecha(x.importado)))), { class: 'fichas' }) : h('p.vacio', {}, 'Todavía no has subido ninguno.'),
       h('details', { estilo: { marginTop: '16px' } }, h('summary', { estilo: { cursor: 'pointer', fontWeight: 600 } }, 'Qué archivos subir de MyInvestor'), h('div', { estilo: { marginTop: '12px' } }, comoSubir()))),
     h('section.bloque', {}, titulo('Quitar datos'), h('div.dos', {},
       h('div.form', {}, h('p', {}, h('strong', {}, 'Vaciar los movimientos. '), 'Quita los extractos y sus movimientos. Se queda todo lo que has enseñado: categorías, Bizum aclarados, vehículos, pagos anuales y objetivos. Si vuelves a subir el extracto, cada cosa vuelve a su sitio.'),
@@ -65,12 +66,13 @@ function copias(E, d, recargar, elegir, guardar) {
     if (r) { avisar(r.decisiones ? `${plural(r.decisiones, 'movimiento aclarado', 'movimientos aclarados')} con lo que ya habías decidido.` : 'Recuperado. No había movimientos nuevos que aclarar.'); recargar(); }
   };
   const ahora = h('button.boton', { type: 'button', onclick: async () => { if (await intentar(() => enviar('copia_ahora'))) { avisar('Copia guardada.'); recargar(); } } }, 'Hacer copia ahora');
-  return h('section', {}, titulo('Copia de seguridad', 'Se hace sola unos segundos después de cada cambio, fuera de la carpeta de la aplicación. Si la borras o descargas otra versión, tu trabajo sigue ahí. Se guardan las últimas 30 y una de cada mes. No incluye tu clave de Gemini.'),
+  return h('section', {}, titulo('Copia de seguridad', MOVIL ? 'No incluye tu clave de Gemini. Abajo tienes copias internas: sirven para deshacer un borrado, no si pierdes el móvil.' : 'Se hace sola unos segundos después de cada cambio, fuera de la carpeta de la aplicación. Si la borras o descargas otra versión, tu trabajo sigue ahí. Se guardan las últimas 30 y una de cada mes. No incluye tu clave de Gemini.'),
+    MOVIL && copiasMovil(E, recargar, elegir),
     d.error && h('p.nota-c.neg', { estilo: { marginBottom: '14px' } }, d.error),
-    h('div.form', { estilo: { maxWidth: '640px', marginBottom: '20px' } },
+    !MOVIL && h('div.form', { estilo: { maxWidth: '640px', marginBottom: '20px' } },
       campo('Carpeta', h('div.con-sufijo', {}, ruta, cambiar), 'Si pones una carpeta de OneDrive o Google Drive, tus datos saldrán de este ordenador.'),
       h('div.opc', {}, ahora, h('a.boton', { href: '/api/copia', download: true }, 'Descargar copia'), h('button.boton', { type: 'button', onclick: elegir }, 'Restaurar desde un archivo'))),
-    d.copias.length ? [tabla(['Copia', { der: '' }], d.copias.slice(0, 6).map((c) => h('tr', {}, td(`${fecha(c.fecha)}, ${c.hora}`, c.motivo && h('span.suave.peq', {}, `  ${MOTIVO[c.motivo] || c.motivo}`)), tdr(h('div.opc', { estilo: { justifyContent: 'flex-end', gap: '16px' } }, h('button.enlace', { type: 'button', onclick: () => aprender(c) }, 'Traer solo lo aclarado'), h('button.enlace', { type: 'button', onclick: () => restaurar(c) }, 'Restaurar')))))),
+    d.copias.length ? [tabla(['Copia', { der: '' }], d.copias.slice(0, 6).map((c) => h('tr', {}, td(`${fecha(c.fecha)}, ${c.hora}`, c.motivo && h('span.suave.peq', {}, `  ${MOTIVO[c.motivo] || c.motivo}`)), tdr(h('div.opc', { estilo: { justifyContent: 'flex-end', gap: '16px' } }, h('button.enlace', { type: 'button', onclick: () => aprender(c) }, 'Traer solo lo aclarado'), h('button.enlace', { type: 'button', onclick: () => restaurar(c) }, 'Restaurar'))))), { class: 'fichas' }),
       d.copias.length > 6 && h('p.suave.peq', { estilo: { marginTop: '8px' } }, `Hay ${plural(d.copias.length - 6, 'copia más', 'copias más')} en la carpeta.`)] : h('p.vacio', {}, E.vacio ? 'Aún no hay ninguna: la primera se hará cuando tengas datos.' : 'La primera se hará sola en unos segundos.'));
 }
 
@@ -94,7 +96,7 @@ function gemini(E, recargar, guardar) {
   } }, 'Probar y guardar');
   return h('section', {}, titulo('Gemini', 'Se le pregunta por los comercios que la aplicación no conoce y, si pides una segunda opinión, por el resto. Se envía el nombre del comercio, el importe habitual, el mes, cuántas veces has comprado y, como ejemplo, algunos comercios que ya has clasificado con su categoría. Nunca nombres de personas, saldos ni tu IBAN.'),
     h('div.form', { estilo: { maxWidth: '560px' } },
-      h('p', {}, 'Crea una clave gratis en ', h('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noreferrer' }, 'Google AI Studio'), ' y pégala aquí. Se guarda en este ordenador.'),
+      h('p', {}, 'Crea una clave gratis en ', h('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noreferrer' }, 'Google AI Studio'), ` y pégala aquí. Se guarda en este ${MOVIL ? 'móvil' : 'ordenador'}.`),
       campo('Clave de la API', h('div.con-sufijo', {}, clave, probar)), campo('Modelo', modelo, 'El modelo ligero basta para clasificar comercios.'),
       a.tiene_gemini && h('button.enlace', { type: 'button', onclick: () => guardar({ gemini_clave: '' }, 'Clave eliminada.') }, 'Desconectar Gemini')));
 }
@@ -113,7 +115,7 @@ function categorias(E, recargar) {
   return h('section.bloque', {}, titulo('Categorías', 'Cambia nombres, añade subcategorías y decide qué es imprescindible. Las imprescindibles cuentan para el gasto esencial.', h('button.boton', { type: 'button', onclick: () => editar(null, null) }, 'Nueva categoría')),
     tabla(['Categoría', 'Subcategorías'], padres.map((p) => h('tr', {}, h('td', { estilo: { width: '210px', verticalAlign: 'top' } }, h('button.enlace', { type: 'button', onclick: () => editar(p) }, p.nombre)),
       td(h('div.opc', {}, E.categorias.filter((c) => c.padre === p.id).map((c) => h('button.chip', { type: 'button', estilo: { border: 0, cursor: 'pointer' }, onclick: () => editar(c) }, c.nombre, c.esencial ? h('span.suave', {}, '(imprescindible)') : null)),
-        h('button.enlace', { type: 'button', onclick: () => editar(null, p) }, 'Añadir')))))));
+        h('button.enlace', { type: 'button', onclick: () => editar(null, p) }, 'Añadir'))))), { class: 'fichas' }));
 }
 
 function listaReglas(E, reglas, recargar) {

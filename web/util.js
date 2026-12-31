@@ -59,6 +59,10 @@ export function cadaCuanto(m) {
 }
 
 // ---------------------------------------------------------------- servidor
+/** En el ordenador se habla con el servidor local; en el móvil, con el motor que corre en el propio teléfono. */
+export const MOVIL = document.documentElement.hasAttribute('data-movil');
+let hablar = (ruta, opciones) => fetch(ruta, opciones);
+export const usar = (f) => { hablar = f; };
 async function leer(r) {
   let d = null;
   try { d = await r.json(); } catch { /* sin cuerpo */ }
@@ -68,13 +72,13 @@ async function leer(r) {
 const sinConexion = () => { throw new Error('La aplicación está cerrada. Vuelve a abrirla con el icono y recarga esta página.'); };
 export const pedir = (ruta, q = {}) => {
   const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v != null && v !== ''));
-  return fetch(`/api/${ruta}?${p}`).catch(sinConexion).then(leer);
+  return hablar(`/api/${ruta}?${p}`).catch(sinConexion).then(leer);
 };
 export const enviar = (ruta, datos = {}) =>
-  fetch(`/api/${ruta}`, { method: 'POST', headers: { 'X-Yosa': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(datos) }).catch(sinConexion).then(leer);
+  hablar(`/api/${ruta}`, { method: 'POST', headers: { 'X-Yosa': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(datos) }).catch(sinConexion).then(leer);
 const diaLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export const subir = (archivo, extra = {}) =>       // la fecha del archivo dice de cuándo es el valor de un fondo
-  fetch('/api/importar', { method: 'POST', headers: { 'X-Yosa': '1', 'X-Archivo': encodeURIComponent(archivo.name), 'X-Fecha': diaLocal(new Date(archivo.lastModified || Date.now())), ...extra }, body: archivo }).catch(sinConexion).then(leer);
+  hablar('/api/importar', { method: 'POST', headers: { 'X-Yosa': '1', 'X-Archivo': encodeURIComponent(archivo.name), 'X-Fecha': diaLocal(new Date(archivo.lastModified || Date.now())), ...extra }, body: archivo }).catch(sinConexion).then(leer);
 
 // ---------------------------------------------------------------- piezas
 export function avisar(texto, { mal = false, accion, alPulsar } = {}) {
@@ -117,9 +121,12 @@ export function segmentado(opciones, actual, alCambiar, etiqueta) {
 export const pestanas = (ruta, opciones, actual) => h('nav.pestanas', { 'aria-label': 'Apartados' },
   opciones.map(([id, texto, n]) => h('a', { href: `#/${ruta}/${id}`, 'aria-current': id === actual ? 'page' : null }, texto, n > 0 && h('span.cuenta', {}, n))));
 export function tabla(cabeceras, filas, props = {}) {
+  const cuerpo = h('tbody', {}, filas);
+  // En el móvil cada fila se lee como una ficha: cada celda necesita el nombre de su columna
+  if (props.class?.includes('fichas')) for (const f of cuerpo.rows) [...f.cells].forEach((c, i) => { const t = cabeceras[i]?.der ?? cabeceras[i]; if (typeof t === 'string' && t) c.dataset.t = t; });
   return h('div.tw', {}, h('table', props,
     h('thead', {}, h('tr', {}, cabeceras.map((c) => (c.nodeType ? h('th', { scope: 'col' }, c) : typeof c === 'object' ? h('th.der', { scope: 'col' }, c.der) : h('th', { scope: 'col' }, c))))),
-    h('tbody', {}, filas)));
+    cuerpo));
 }
 export const td = (...x) => h('td', {}, ...x);
 export const tdr = (...x) => h('td.der', {}, ...x);
@@ -137,6 +144,30 @@ export function dialogo({ titulo: t, panel = false }, construir) {
   d.showModal();
   return d;
 }
+/** Entrega un archivo: en el ordenador se descarga; en el móvil se ofrece guardarlo o enviarlo. */
+export async function entregar(nombre, texto, tipo) {
+  const f = new File([texto], nombre, { type: tipo });
+  if (MOVIL && navigator.canShare?.({ files: [f] })) {
+    try { await navigator.share({ files: [f] }); return true; } catch (e) {
+      if (e.name === 'AbortError') return false;
+      if (e.name === 'NotAllowedError') return new Promise((ok) => avisar('El archivo está listo.', { accion: 'Guardar', alPulsar: () => navigator.share({ files: [f] }).then(() => ok(true), () => ok(false)) }));
+    }
+  }
+  const a = h('a', { href: URL.createObjectURL(f), download: nombre });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return true;
+}
+
+/** Un informe guardado, aislado: sin scripts ni acceso a la aplicación. En el móvil se abre encima. */
+export async function abrirInforme(archivo) {
+  if (!MOVIL) return open(`informes/${archivo}`, '_blank', 'noopener');
+  const d = await intentar(() => pedir('informe', { archivo }));
+  if (d) dialogo({ titulo: 'Informe', panel: true }, () => [h('iframe.hoja-informe', { sandbox: '', srcdoc: d.html, title: 'Informe' }),
+    h('button.boton', { type: 'button', onclick: () => entregar(archivo, d.html, 'text/html') }, 'Guardar o enviar')]).classList.add('entero');
+}
+export const enlaceInforme = (archivo, clase) => (MOVIL ? h(`button.${clase || 'enlace'}`, { type: 'button', onclick: () => abrirInforme(archivo) }, 'Abrir')
+  : h(clase ? `a.${clase}` : 'a', { href: `informes/${archivo}`, target: '_blank', rel: 'noopener' }, 'Abrir'));
 export const campo = (texto, control, ayuda) => h('label.campo', {}, h('span', {}, texto), control, ayuda && h('small', {}, ayuda));
 
 /** Desplegable de categorías agrupado. */
